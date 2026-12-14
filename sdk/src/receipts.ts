@@ -34,6 +34,8 @@ import { complianceAnchorAbi } from "./abi";
 // Receipts
 // ---------------------------------------------------------------------------
 
+export const ZERO_ADDRESS: Address = "0x0000000000000000000000000000000000000000";
+
 export interface ComplianceReceipt {
   policyId: string; // decimal string (JSON-safe bigint)
   owner: Address;
@@ -52,11 +54,21 @@ export interface ComplianceReceipt {
   /** Unix seconds when the verifier ran — the journal's claimed time.
    *  The ANCHOR timestamp (onchain) is the trustworthy one. */
   timestamp: number;
+  /** Phase 3 (v2): decoded token leg of the execution — the input token,
+   *  the amount spent of it (smallest unit, decimal string), and the output
+   *  token. Zeros/`"0"` for non-token (plain native) executions. */
+  tokenIn: Address;
+  tokenAmount: string;
+  tokenOut: Address;
   valid: boolean;
 }
 
-/** Canonical receipt hash. Field order is part of the spec — never reorder. */
-export function hashComplianceReceipt(r: ComplianceReceipt): Hex {
+/** Phase-2 receipt shape (pre-token-fields). v1 hashes stay reproducible
+ *  forever via `hashComplianceReceipt`; never mutate the v1 encoding. */
+export type ComplianceReceiptV1 = Omit<ComplianceReceipt, "tokenIn" | "tokenAmount" | "tokenOut">;
+
+/** Canonical v1 receipt hash. Field order is part of the spec — never reorder. */
+export function hashComplianceReceipt(r: ComplianceReceiptV1): Hex {
   return keccak256(
     encodePacked(
       [
@@ -83,6 +95,145 @@ export function hashComplianceReceipt(r: ComplianceReceipt): Hex {
   );
 }
 
+/**
+ * Canonical v2 receipt hash: the v1 fields with the token leg
+ * (tokenIn, tokenAmount, tokenOut) inserted before `valid`.
+ * Field order is part of the spec — the dashboard's local verifier mirrors
+ * this exact encoding. Never reorder.
+ */
+export function hashComplianceReceiptV2(r: ComplianceReceipt): Hex {
+  return keccak256(
+    encodePacked(
+      [
+        "uint256", "address", "address", "address", "bytes4", "uint256",
+        "uint256", "bytes32", "address", "uint256", "bytes32", "uint256",
+        "uint256", "address", "uint256", "address", "bool",
+      ],
+      [
+        BigInt(r.policyId),
+        getAddress(r.owner),
+        getAddress(r.agent),
+        getAddress(r.targetContract),
+        r.functionSelector,
+        BigInt(r.valueWei),
+        BigInt(r.nonce),
+        r.intentHash,
+        getAddress(r.registry),
+        BigInt(r.chainId),
+        r.executedTxHash,
+        BigInt(r.blockNumber),
+        BigInt(r.timestamp),
+        getAddress(r.tokenIn),
+        BigInt(r.tokenAmount),
+        getAddress(r.tokenOut),
+        r.valid,
+      ],
+    ),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Swap calldata decoding (mirrors SwapGuardModule selector/offset rules)
+// ---------------------------------------------------------------------------
+
+/** Exact-in V2-router selectors the pipeline can decode into a receipt's
+ *  token leg. Offsets below are byte offsets into the full calldata
+ *  (4-byte selector + ABI words), matching the contract module exactly. */
+export const SWAP_SELECTORS = {
+  swapExactTokensForTokens: "0x38ed1739",
+  swapExactTokensForTokensSupportingFeeOnTransferTokens: "0x5c11d795",
+  swapExactETHForTokens: "0x7ff36ab5",
+  swapExactTokensForETH: "0x18cbafe5",
+} as const;
+
+export interface DecodedSwap {
+  tokenIn: Address;
+  tokenAmount: string; // smallest unit, decimal string
+  tokenOut: Address;
+  matched: boolean;
+}
+
+const UNMATCHED_SWAP: DecodedSwap = {
+  tokenIn: ZERO_ADDRESS,
+  tokenAmount: "0",
+  tokenOut: ZERO_ADDRESS,
+  matched: false,
+};
+
+/**
+ * Decode the token leg of an exact-in router swap call.
+ *
+ * Layouts (word offsets from calldata start, selector = 4 bytes):
+ *  - token-in selectors (`38ed1739`, `5c11d795`): amountIn@4,
+ *    amountOutMin@36, pathOffset@68, to@100 — amountIn is word 1.
+ *  - ETH-in (`7ff36ab5`): amountOutMin@4, pathOffset@36, to@68 —
+ *    amountIn is the call's native `value`.
+ *  - ETH-out (`18cbafe5`): amountIn@4, amountOutMin@36, pathOffset@68,
+ *    to@100 — tokenOut is the last path element (WETH for a valid swap).
+ *
+ * `pathOffset` is an ABI dynamic offset relative to the first argument
+ * word (byte 4); the path length word sits at `4 + pathOffset`, elements
+ * follow. tokenIn = first path element, tokenOut = last path element.
+ *
+ * Fail-closed: any non-swap selector, short/truncated calldata, misaligned
+ * or out-of-bounds path offset, or empty path returns zero fields with
+ * `matched: false` — never a partial decode.
+ */
+export function decodeSwapCalldata(calldata: Hex, value: bigint): DecodedSwap {
+  try {
+    if (typeof calldata !== "string" || !calldata.startsWith("0x") || calldata.length < 10) return UNMATCHED_SWAP;
+    const hex = calldata.slice(2).toLowerCase();
+    if (hex.length % 2 !== 0 || !/^[0-9a-f]*$/.test(hex)) return UNMATCHED_SWAP;
+    const byteLen = hex.length / 2;
+    const selector = ("0x" + hex.slice(0, 8)) as Hex;
+
+    const isEthIn = selector === SWAP_SELECTORS.swapExactETHForTokens;
+    const isTokenIn =
+      selector === SWAP_SELECTORS.swapExactTokensForTokens ||
+      selector === SWAP_SELECTORS.swapExactTokensForTokensSupportingFeeOnTransferTokens;
+    const isEthOut = selector === SWAP_SELECTORS.swapExactTokensForETH;
+    if (!isEthIn && !isTokenIn && !isEthOut) return UNMATCHED_SWAP;
+
+    const wordAt = (byteOffset: number): bigint | null => {
+      const start = byteOffset * 2;
+      if (start < 0 || start + 64 > hex.length) return null;
+      return BigInt("0x" + hex.slice(start, start + 64));
+    };
+    const addressAt = (byteOffset: number): Address | null => {
+      const start = byteOffset * 2;
+      if (start < 0 || start + 64 > hex.length) return null;
+      return getAddress(("0x" + hex.slice(start + 24, start + 64)) as Address);
+    };
+
+    // amountIn: word 1 for token-in/out, the native value for ETH-in.
+    let tokenAmount: string;
+    if (isEthIn) {
+      tokenAmount = value.toString();
+    } else {
+      const amountIn = wordAt(4);
+      if (amountIn === null) return UNMATCHED_SWAP;
+      tokenAmount = amountIn.toString();
+    }
+
+    // Path: dynamic offset word, then length word, then elements.
+    const pathOffsetWord = wordAt(isEthIn ? 36 : 68);
+    if (pathOffsetWord === null) return UNMATCHED_SWAP;
+    if (pathOffsetWord % 32n !== 0n || pathOffsetWord > BigInt(byteLen)) return UNMATCHED_SWAP;
+    const pathStart = 4 + Number(pathOffsetWord); // byte offset of the length word
+    const pathLen = wordAt(pathStart);
+    if (pathLen === null || pathLen === 0n) return UNMATCHED_SWAP;
+    // Every element must lie inside the calldata before we trust any of them.
+    if (BigInt(pathStart + 32) + pathLen * 32n > BigInt(byteLen)) return UNMATCHED_SWAP;
+    const count = Number(pathLen);
+    const tokenIn = addressAt(pathStart + 32);
+    const tokenOut = addressAt(pathStart + 32 + (count - 1) * 32);
+    if (tokenIn === null || tokenOut === null) return UNMATCHED_SWAP;
+    return { tokenIn, tokenAmount, tokenOut, matched: true };
+  } catch {
+    return UNMATCHED_SWAP;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Merkle tree (sorted-pair hashing — mirrors ComplianceAnchor.verifyInclusion)
 // ---------------------------------------------------------------------------
@@ -96,9 +247,24 @@ export class ComplianceMerkleTree {
   readonly leaves: Hex[];
   private readonly layers: Hex[][];
 
-  constructor(receipts: ComplianceReceipt[]) {
+  constructor(
+    receipts: readonly (ComplianceReceipt | ComplianceReceiptV1)[],
+    hashFn: (r: never) => Hex = hashComplianceReceiptV2 as (r: never) => Hex,
+  ) {
     if (receipts.length === 0) throw new RangeError("cannot build a Merkle tree over zero receipts");
-    this.leaves = receipts.map(hashComplianceReceipt);
+    // A tree never mixes receipt versions: under the v2 hash every receipt
+    // must carry the token leg; a mixed batch is a programming error, not
+    // evidence anyone should anchor.
+    const hasTokenLeg = (r: ComplianceReceipt | ComplianceReceiptV1): boolean =>
+      "tokenIn" in r && "tokenAmount" in r && "tokenOut" in r;
+    const legs = receipts.map(hasTokenLeg);
+    if (legs.some(Boolean) && legs.some((l) => !l)) {
+      throw new TypeError("mixed v1/v2 receipts: a Merkle tree never mixes receipt versions (missing tokenIn/tokenAmount/tokenOut)");
+    }
+    if (!legs[0] && (hashFn as (r: ComplianceReceipt) => Hex) === hashComplianceReceiptV2) {
+      throw new TypeError("v1-shaped receipt (missing tokenIn/tokenAmount/tokenOut) under the v2 hash: pass hashComplianceReceipt explicitly for v1 trees");
+    }
+    this.leaves = receipts.map((r) => hashFn(r as never));
     this.layers = [this.leaves];
     while (this.layers[this.layers.length - 1]!.length > 1) {
       const prev = this.layers[this.layers.length - 1]!;
@@ -180,7 +346,9 @@ export interface AgentScore {
   totalValueWei: string;
 }
 
-export function computeAgentScore(receipts: ComplianceReceipt[]): AgentScore {
+export function computeAgentScore(
+  receipts: readonly (ComplianceReceipt | ComplianceReceiptV1)[],
+): AgentScore {
   const valid = receipts.filter((r) => r.valid);
   const invalidCount = receipts.length - valid.length;
   const targets = new Set(valid.map((r) => getAddress(r.targetContract).toLowerCase()));

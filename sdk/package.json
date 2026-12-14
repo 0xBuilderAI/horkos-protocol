@@ -13,6 +13,8 @@
     "typecheck": "tsc --noEmit",
     "demo": "tsx examples/demo.ts",
     "test:receipts": "tsx test/receipts.ts",
+    "test:pipeline": "tsx test/pipeline.ts",
+    "pipeline": "tsx examples/pipeline.ts",
     "build": "tsc"
   },
   "dependencies": {

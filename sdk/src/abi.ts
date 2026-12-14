@@ -143,6 +143,21 @@ export const policyRegistryAbi = [
     ],
     outputs: [{ name: "", type: "bool" }],
   },
+  // --- events: the pipeline indexer reconstructs receipts from these ---
+  {
+    type: "event",
+    name: "IntentExecuted",
+    inputs: [
+      { name: "policyId", type: "uint256", indexed: true },
+      { name: "owner", type: "address", indexed: true },
+      { name: "agent", type: "address", indexed: true },
+      { name: "target", type: "address", indexed: false },
+      { name: "selector", type: "bytes4", indexed: false },
+      { name: "value", type: "uint256", indexed: false },
+      { name: "nonce", type: "uint256", indexed: false },
+      { name: "intentHash", type: "bytes32", indexed: false },
+    ],
+  },
   // --- errors: so the verifier can decode reverts into reasons ---
   { type: "error", name: "PolicyNotFound", inputs: [{ name: "policyId", type: "uint256" }] },
   { type: "error", name: "PolicyRevokedError", inputs: [{ name: "policyId", type: "uint256" }] },
