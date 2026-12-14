@@ -423,3 +423,14 @@ html { scrollbar-color: #263044 transparent; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: #263044; border-radius: 8px; border: 2px solid #0a0b0e; }
 ::-webkit-scrollbar-thumb:hover { background: #33415c; }
+
+/* ---------- v5 alignment + intuitive flows ---------- */
+.content .shell { max-width: none; margin: 0; padding: 0 32px 80px; background-image: none; }
+section.hero { align-items: stretch; }
+.proof-sample { height: 100%; display: flex; flex-direction: column; justify-content: center; }
+.hero-search { display: flex; gap: 10px; margin-top: 18px; max-width: 560px; animation: rise 0.7s ease 0.2s both; }
+.hero-search input { flex: 1; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 13px; }
+.preset-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0 14px; }
+.preset-label { font-size: 13px; color: var(--mist); margin-right: 2px; }
+.preset-row button { padding: 7px 14px; font-size: 12.5px; }
+@media (max-width: 880px) { .content .shell { padding: 0 18px 64px; } }

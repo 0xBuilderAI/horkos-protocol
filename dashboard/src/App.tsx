@@ -130,6 +130,8 @@ export default function App() {
   const [fleetError, setFleetError] = useState<string | null>(null);
 
   const [lookupAddr, setLookupAddr] = useState("");
+  const [heroQuery, setHeroQuery] = useState("");
+  const [zkAdvanced, setZkAdvanced] = useState(false);
   const [lookupIds, setLookupIds] = useState<bigint[] | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [lookupLoading, setLookupLoading] = useState(false);
@@ -488,22 +490,38 @@ export default function App() {
     }
   }, []);
 
-  const lookupPortfolio = useCallback(async () => {
+  const lookupPortfolio = useCallback(async (addrOverride?: string) => {
     setLookupError(null);
     setLookupIds(null);
     if (!isAddress(registry)) { setLookupError("Enter a valid PolicyRegistry address first."); return; }
-    if (!isAddress(lookupAddr)) { setLookupError("Enter a valid owner or agent address."); return; }
+    const targetAddr = addrOverride ?? lookupAddr;
+    if (!isAddress(targetAddr)) { setLookupError("Enter a valid owner or agent address."); return; }
     setLookupLoading(true);
     try {
       const [byOwner, byAgent] = await Promise.all([
-        client.readContract({ address: registry as Address, abi: portfolioReadAbi, functionName: "getPolicyIdsByOwner", args: [lookupAddr as Address] }),
-        client.readContract({ address: registry as Address, abi: portfolioReadAbi, functionName: "getPolicyIdsByAgent", args: [lookupAddr as Address] }),
+        client.readContract({ address: registry as Address, abi: portfolioReadAbi, functionName: "getPolicyIdsByOwner", args: [targetAddr as Address] }),
+        client.readContract({ address: registry as Address, abi: portfolioReadAbi, functionName: "getPolicyIdsByAgent", args: [targetAddr as Address] }),
       ]);
       setLookupIds([...new Set([...byOwner, ...byAgent])].sort((a, b) => (a < b ? -1 : 1)));
     } catch (err) {
       setLookupError(`Portfolio lookup failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
     } finally { setLookupLoading(false); }
   }, [client, registry, lookupAddr]);
+
+  const submitHeroSearch = useCallback(async () => {
+    const v = heroQuery.trim();
+    if (!v) return;
+    if (/^\d+$/.test(v)) {
+      setPolicyId(v);
+      await loadPolicy(BigInt(v));
+    } else if (isAddress(v)) {
+      setLookupAddr(v);
+      await lookupPortfolio(v);
+    } else {
+      setLookupError("Search by policy number (e.g. 1) or a full 0x address.");
+    }
+    document.getElementById("overview")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [heroQuery, loadPolicy, lookupPortfolio]);
 
   useEffect(() => {
     let cancelled = false;
@@ -698,6 +716,19 @@ export default function App() {
             <a className="btn-gold" href="#overview">Inspect an agent</a>
             <a className="btn-ghost" href="#verify-zk">Verify a ZK proof</a>
           </div>
+          <form
+            className="hero-search"
+            onSubmit={(e) => { e.preventDefault(); void submitHeroSearch(); }}
+          >
+            <input
+              value={heroQuery}
+              onChange={(e) => setHeroQuery(e.target.value)}
+              placeholder="Search by agent address, owner, or policy #"
+              spellCheck={false}
+              aria-label="Search by agent address, owner, or policy number"
+            />
+            <Button type="submit" variant="secondary">Search</Button>
+          </form>
         </div>
         <div className="proof-sample" aria-hidden="true">
           <div className="proof-sample-head">
@@ -752,6 +783,12 @@ export default function App() {
               </div>
             )}
             {walletError && <p className="error">{walletError}</p>}
+                        <div className="preset-row" role="group" aria-label="Spending presets">
+              <span className="preset-label">Start from a preset:</span>
+              <button type="button" className="secondary" onClick={() => { setWPerTx("0.01"); setWPerDay("0.05"); }}>Cautious · 0.05/day</button>
+              <button type="button" className="secondary" onClick={() => { setWPerTx("0.1"); setWPerDay("0.5"); }}>Balanced · 0.5/day</button>
+              <button type="button" className="secondary" onClick={() => { setWPerTx("1"); setWPerDay("5"); }}>Generous · 5/day</button>
+            </div>
             <div className="inputs">
               <label>
                 Agent address (session key)
@@ -771,7 +808,7 @@ export default function App() {
               </label>
               <label>
                 Optional deposit (ETH)
-                <input value={wDeposit} onChange={(e) => setWDeposit(e.target.value)} placeholder="0" inputMode="decimal" spellCheck={false} />
+                <input value={wDeposit} onChange={(e) => setWDeposit(e.target.value)} placeholder="Optional — leave empty for none" inputMode="decimal" spellCheck={false} />
               </label>
             </div>
             <label>
@@ -1224,6 +1261,7 @@ export default function App() {
           (cross-checkable against the execution receipt&rsquo;s block timestamp) — attestation is
           post-execution, so a stale-looking <code>nowTs</code> is shown, not used as a freshness gate here.
         </p>
+        {(zkAdvanced || zkProofText.trim()) && (<>
         <div className="inputs">
           <label>
             ZKComplianceVerifier address
@@ -1266,7 +1304,11 @@ export default function App() {
             <button type="button" className="secondary">choose a file</button>
           </label>
         </div>
+        </>)}
         <div className="row-actions">
+          <button type="button" className="secondary" onClick={() => setZkAdvanced((v) => !v)} aria-expanded={zkAdvanced}>
+            {zkAdvanced ? "Hide proof entry" : "Enter proof JSON"}
+          </button>
           <Button type="button" onClick={() => void verifyZkProof()} disabled={zkLoading || !zkProofText.trim()}>
             {zkLoading ? "Verifying…" : "Verify ZK proof"}
           </Button>
