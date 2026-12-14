@@ -25,16 +25,21 @@ import { computeAgentScoreLocal } from "./lib/score";
 import type { BatchView, PolicyView, ReceiptExport, ReceiptExportEntry } from "./lib/types";
 import { verifyReceiptLocal, type ReceiptVerification } from "./lib/verify";
 import { verifyZkProofOnchain, type ZkVerificationResult } from "./lib/zk";
+import {
+  activityByDay, chainName, explorerAddressUrl, explorerTxUrl, humanAction,
+  merkleSteps, moduleReadAbi, portfolioReadAbi, type ModuleCard,
+} from "./lib/policy";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
 function initialParams() {
   const q = new URLSearchParams(window.location.search);
+  const hashId = window.location.hash.match(/^#\/agent\/(\d+)$/)?.[1] ?? "";
   const env = import.meta.env;
   return {
     registry: q.get("registry") || env.VITE_REGISTRY_ADDRESS || "",
     anchor: q.get("anchor") || env.VITE_ANCHOR_ADDRESS || "",
-    policyId: q.get("policyId") || env.VITE_POLICY_ID || "",
+    policyId: hashId || q.get("policyId") || env.VITE_POLICY_ID || "",
     rpc: q.get("rpc") || env.VITE_RPC_URL || baseSepolia.rpcUrls.default.http[0]!,
     receiptsUrl: q.get("receipts") || env.VITE_RECEIPTS_URL || "",
     zkVerifier: q.get("zkVerifier") || env.VITE_ZK_VERIFIER || "",
@@ -102,12 +107,23 @@ export default function App() {
   const [zkResult, setZkResult] = useState<ZkVerificationResult | null>(null);
   const [zkLoading, setZkLoading] = useState(false);
 
+  const [lookupAddr, setLookupAddr] = useState("");
+  const [lookupIds, setLookupIds] = useState<bigint[] | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [lookupLoading, setLookupLoading] = useState(false);
+  const [moduleViews, setModuleViews] = useState<ModuleCard[] | null>(null);
+  const [netStatus, setNetStatus] = useState<{ chainId: number; block: bigint; ok: boolean } | null>(null);
+  const [receiptQuery, setReceiptQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [tokenFilter, setTokenFilter] = useState("");
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+
   const client = useMemo(
     () => createPublicClient({ chain: baseSepolia, transport: http(rpc || undefined) }),
     [rpc],
   );
 
-  const loadPolicy = useCallback(async () => {
+  const loadPolicy = useCallback(async (idOverride?: bigint) => {
     setPolicy(null);
     setPolicyError(null);
     if (!isAddress(registry)) {
@@ -116,7 +132,7 @@ export default function App() {
     }
     let id: bigint;
     try {
-      id = BigInt(policyId || "0");
+      id = idOverride ?? BigInt(policyId || "0");
     } catch {
       setPolicyError("Policy ID must be a non-negative integer.");
       return;
@@ -133,6 +149,8 @@ export default function App() {
       setSpentWindow(spent);
       setRemaining(rem);
       setPolicyBalance(bal);
+      setPolicyId(id.toString());
+      if (typeof window !== "undefined") window.history.replaceState(null, "", `#/agent/${id}`);
       // Modules list is best-effort ("if readable" per spec §5.4).
       try {
         const mods = await client.readContract({
@@ -274,14 +292,99 @@ export default function App() {
     }
   }, []);
 
+  const lookupPortfolio = useCallback(async () => {
+    setLookupError(null);
+    setLookupIds(null);
+    if (!isAddress(registry)) { setLookupError("Enter a valid PolicyRegistry address first."); return; }
+    if (!isAddress(lookupAddr)) { setLookupError("Enter a valid owner or agent address."); return; }
+    setLookupLoading(true);
+    try {
+      const [byOwner, byAgent] = await Promise.all([
+        client.readContract({ address: registry as Address, abi: portfolioReadAbi, functionName: "getPolicyIdsByOwner", args: [lookupAddr as Address] }),
+        client.readContract({ address: registry as Address, abi: portfolioReadAbi, functionName: "getPolicyIdsByAgent", args: [lookupAddr as Address] }),
+      ]);
+      setLookupIds([...new Set([...byOwner, ...byAgent])].sort((a, b) => (a < b ? -1 : 1)));
+    } catch (err) {
+      setLookupError(`Portfolio lookup failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
+    } finally { setLookupLoading(false); }
+  }, [client, registry, lookupAddr]);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (!modules?.length || !policy) { if (!cancelled) setModuleViews(null); return; }
+      let pid: bigint;
+      try { pid = BigInt(policyId || "0"); } catch { return; }
+      const views: ModuleCard[] = [];
+      for (const m of modules) {
+        try {
+          const cfg = await client.readContract({ address: m, abi: moduleReadAbi, functionName: "getTokenSpendPolicy", args: [pid] }) as unknown as { token: Address; decimals: number; maxSpendPerTx: bigint; maxSpendPerDay: bigint; configured: boolean };
+          if (!cfg.configured) throw new Error("not erc20 module");
+          let spent: bigint | null = null;
+          try { spent = await client.readContract({ address: m, abi: moduleReadAbi, functionName: "spentInCurrentWindow", args: [pid] }); } catch { /* optional */ }
+          views.push({ address: m, kind: "erc20", title: "ERC-20 spend guard", rows: [["Token", short(cfg.token)], ["Decimals", String(cfg.decimals)], ["Per-tx cap", cfg.maxSpendPerTx.toString()], ["Per-day cap", cfg.maxSpendPerDay.toString()], ["Spent (window)", spent?.toString() ?? "—"]] });
+          continue;
+        } catch { /* try swap guard */ }
+        try {
+          const cfg = await client.readContract({ address: m, abi: moduleReadAbi, functionName: "getSwapPolicy", args: [pid] }) as unknown as { router: Address; tokenIn: Address; maxInPerTx: bigint; maxInPerDay: bigint; outputAllowlistEnabled: boolean; configured: boolean };
+          if (!cfg.configured) throw new Error("not swap module");
+          let spent: bigint | null = null;
+          try { spent = await client.readContract({ address: m, abi: moduleReadAbi, functionName: "spentInCurrentWindow", args: [pid] }); } catch { /* optional */ }
+          views.push({ address: m, kind: "swap", title: "Swap guard", rows: [["Router", short(cfg.router)], ["Input token", short(cfg.tokenIn)], ["Per-tx input cap", cfg.maxInPerTx.toString()], ["Per-day input cap", cfg.maxInPerDay.toString()], ["Output allowlist", cfg.outputAllowlistEnabled ? "enabled" : "any"], ["Spent (window)", spent?.toString() ?? "—"]] });
+        } catch {
+          views.push({ address: m, kind: "unknown", title: "Module", rows: [["Address", m]] });
+        }
+      }
+      if (!cancelled) setModuleViews(views);
+    })();
+    return () => { cancelled = true; };
+  }, [modules, policy, policyId, client]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const [cid, blk] = await Promise.all([client.getChainId(), client.getBlockNumber()]);
+        if (!cancelled) setNetStatus({ chainId: Number(cid), block: blk, ok: true });
+      } catch { if (!cancelled) setNetStatus({ chainId: 0, block: 0n, ok: false }); }
+    };
+    void tick();
+    const t = setInterval(() => void tick(), 12000);
+    return () => { cancelled = true; clearInterval(t); };
+  }, [client]);
+
   const score = useMemo(
     () => (receiptExport ? computeAgentScoreLocal(receiptExport.receipts) : null),
     [receiptExport],
   );
 
+  const filteredReceipts = useMemo(() => {
+    if (!receiptExport) return [];
+    const q = receiptQuery.trim().toLowerCase();
+    const tk = tokenFilter.trim().toLowerCase();
+    return receiptExport.receipts
+      .map((entry, index) => ({ entry, index }))
+      .filter(({ entry }) => {
+        const r = entry.receipt;
+        if (statusFilter !== "all" && entry.status !== statusFilter) return false;
+        if (tk && ![r.tokenIn, r.tokenOut, r.targetContract].some((a) => a.toLowerCase().includes(tk))) return false;
+        if (q && ![r.executedTxHash, r.nonce, r.policyId, r.intentHash].some((v) => v.toLowerCase().includes(q))) return false;
+        return true;
+      });
+  }, [receiptExport, receiptQuery, statusFilter, tokenFilter]);
+  const activity = useMemo(() => (receiptExport ? activityByDay(receiptExport.receipts) : []), [receiptExport]);
+  const maxActivity = activity.length ? Math.max(...activity.map((d) => d.count)) : 1;
+  const selectedEntry = selectedIdx != null && receiptExport ? receiptExport.receipts[selectedIdx] : null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const policyExpired = !!policy && !policy.revoked && nowSec > Number(policy.expiryTimestamp);
+  const pctUsed = policy && spentWindow != null && policy.maxSpendPerDay > 0n
+    ? Math.min(100, Number((spentWindow * 10000n) / policy.maxSpendPerDay) / 100) : 0;
+  const expiryInSec = policy ? Number(policy.expiryTimestamp) - nowSec : 0;
+  const expiryLabel = !policy ? "—" : policyExpired ? "ended" : expiryInSec >= 86400 ? `in ${Math.floor(expiryInSec / 86400)}d` : expiryInSec >= 3600 ? `in ${Math.floor(expiryInSec / 3600)}h` : "ending soon";
+
   return (
-    <main className="shell">
-      <header className="topbar">
+    <div className="app-shell">
+      <aside className="sidebar">
         <a className="brand" href="#top">
           <ApertureMark />
           <span>
@@ -289,11 +392,23 @@ export default function App() {
             <span className="brand-sub" style={{ display: "block" }}>verifiable agent intents</span>
           </span>
         </a>
-        <nav className="nav-links">
-          <a href="#console">Console</a>
-          <a href="#verify-zk">Verify a proof</a>
+        <nav className="side-nav">
+          <a href="#overview">Overview</a>
+          <a href="#policy">Policy</a>
+          <a href="#receipts">Receipts</a>
+          <a href="#batches">Batches</a>
+          <a href="#verify-zk">Verify ZK</a>
           <a href="#how">How it works</a>
         </nav>
+        <div className="side-status">
+          <span className={`dot${netStatus?.ok ? "" : " down"}`} />
+          {netStatus == null ? "Connecting…" : netStatus.ok ? `${chainName(netStatus.chainId)} · block ${netStatus.block.toString()}` : "RPC unreachable"}
+        </div>
+      </aside>
+      <main className="shell content">
+      <header className="topbar">
+        <span className="topbar-title">Public agent account</span>
+        <span className="topbar-net mono">{netStatus?.ok ? `${chainName(netStatus.chainId)} · block ${netStatus.block.toString()}` : "—"}</span>
       </header>
 
       <section className="hero" id="top">
@@ -364,13 +479,78 @@ export default function App() {
             Load receipts from URL
           </button>
         </div>
+        <div className="lookup-row">
+          <label>
+            Find policies by owner or agent address
+            <input value={lookupAddr} onChange={(e) => setLookupAddr(e.target.value)} placeholder="0x…" spellCheck={false} />
+          </label>
+          <button type="button" className="secondary" onClick={() => void lookupPortfolio()} disabled={lookupLoading}>
+            {lookupLoading ? "Searching…" : "Find policies"}
+          </button>
+        </div>
+        {lookupError && <p className="error">{lookupError}</p>}
+        {lookupIds && (
+          lookupIds.length === 0 ? (
+            <p className="hint">No policies found for that address.</p>
+          ) : (
+            <div className="id-chips">
+              {lookupIds.map((id) => (
+                <button key={id.toString()} type="button" className="secondary" onClick={() => void loadPolicy(id)}>
+                  Policy #{id.toString()}
+                </button>
+              ))}
+            </div>
+          )
+        )}
         <p className="hint">
           Query params (?registry=&amp;anchor=&amp;policyId=&amp;rpc=&amp;receipts=&amp;zkVerifier=) and VITE_* env vars
           provide the same defaults. RPC reads are view calls only.
         </p>
       </section>
 
-      <section aria-label="Policy">
+      <section aria-label="Overview" id="overview">
+        <h2>Overview</h2>
+        {policyLoading && !policy && (
+          <>
+            <div className="skeleton" />
+            <div className="skeleton" style={{ width: "70%" }} />
+            <div className="skeleton" style={{ width: "45%" }} />
+          </>
+        )}
+        {!policy && !policyLoading && (
+          <p className="hint">Load a policy above — by ID or by owner/agent address — to see its verdict: allowance left, balance, and expiry at a glance.</p>
+        )}
+        {policy && (
+          <>
+            <div className="verdict-top">
+              <div>
+                <div className="remaining-big">{remaining != null ? `${formatEther(remaining)} ETH` : "—"}</div>
+                <div className="remaining-label">
+                  remaining today · {pctUsed.toFixed(pctUsed >= 10 ? 0 : 1)}% of the daily cap used
+                </div>
+              </div>
+              <span className={`badge ${policy.revoked ? "bad" : policyExpired ? "warn" : "ok"}`}>
+                {policy.revoked ? "revoked" : policyExpired ? "expired" : "active"}
+              </span>
+            </div>
+            <div className={`gauge${pctUsed >= 85 ? " hot" : ""}`}>
+              <div style={{ width: `${pctUsed}%` }} />
+            </div>
+            <div className="gauge-labels">
+              <span>{spentWindow?.toString() ?? "—"} wei spent</span>
+              <span>cap {policy.maxSpendPerDay.toString()} wei</span>
+            </div>
+            <div className="verdict-meta">
+              <span>Registry balance <b>{policyBalance != null ? `${formatEther(policyBalance)} ETH` : "—"}</b></span>
+              <span>Expires <b>{expiryLabel}</b></span>
+              <span>Owner <b className="mono">{short(policy.owner)}</b></span>
+              <span>Agent <b className="mono">{short(policy.agent)}</b></span>
+            </div>
+          </>
+        )}
+      </section>
+
+      <section aria-label="Policy" id="policy">
         <h2>Policy</h2>
         <p className="hint">Live state read from the PolicyRegistry contract.</p>
         {policyError && <p className="error">{policyError}</p>}
@@ -392,6 +572,29 @@ export default function App() {
               <dd>{modules == null ? "not readable" : modules.length === 0 ? "none" : modules.map((m) => <span key={m} className="mono">{m}<br /></span>)}</dd>
             </div>
           </dl>
+        )}
+      </section>
+
+      <section aria-label="Modules">
+        <h2>Modules</h2>
+        <p className="hint">Policy modules attached onchain — each can only tighten this policy, never loosen it.</p>
+        {!policy && <p className="hint">Load a policy to see its modules.</p>}
+        {policy && modules == null && <p className="hint">Module list is not readable from this registry.</p>}
+        {moduleViews && moduleViews.length === 0 && <p className="hint">No modules attached — core registry policy only.</p>}
+        {moduleViews && moduleViews.length > 0 && (
+          <div className="module-grid">
+            {moduleViews.map((mv) => (
+              <div className="module-card" key={mv.address}>
+                <h3>{mv.title}</h3>
+                <div className="addr mono">{mv.address}</div>
+                <dl className="kv">
+                  {mv.rows.map(([k, v]) => (
+                    <div key={k}><dt>{k}</dt><dd className="mono">{v}</dd></div>
+                  ))}
+                </dl>
+              </div>
+            ))}
+          </div>
         )}
       </section>
 
@@ -421,7 +624,7 @@ export default function App() {
         )}
       </section>
 
-      <section aria-label="Receipts">
+      <section aria-label="Receipts" id="receipts">
         <h2>Receipts</h2>
         <p className="hint">
           Loaded from a URL or a dropped export file — treated as untrusted. “Verify inclusion”
@@ -464,6 +667,42 @@ export default function App() {
             <div className="row-actions">
               <button type="button" onClick={verifyAll}>Verify all inclusions</button>
             </div>
+            {activity.length > 0 && (
+              <svg className="activity-chart" viewBox={`0 0 ${activity.length * 26} 112`} role="img" aria-label="Receipts per day">
+                {activity.map((d, i) => {
+                  const h = Math.max(3, Math.round((d.count / maxActivity) * 72));
+                  return (
+                    <g key={d.day}>
+                      <rect x={i * 26 + 3} y={92 - h} width={20} height={h} rx={3}>
+                        <title>{`${d.day}: ${d.count} receipt(s)`}</title>
+                      </rect>
+                      <text x={i * 26 + 13} y={108} textAnchor="middle">{d.day.slice(5)}</text>
+                    </g>
+                  );
+                })}
+              </svg>
+            )}
+            <div className="filters">
+              <label>
+                Search tx, nonce, or intent hash
+                <input value={receiptQuery} onChange={(e) => setReceiptQuery(e.target.value)} placeholder="0x… or nonce" spellCheck={false} />
+              </label>
+              <label>
+                Status
+                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+                  <option value="all">All statuses</option>
+                  <option value="anchored">Anchored</option>
+                  <option value="anchoring">Anchoring</option>
+                  <option value="pending">Pending</option>
+                  <option value="orphaned">Orphaned</option>
+                </select>
+              </label>
+              <label>
+                Token or target
+                <input value={tokenFilter} onChange={(e) => setTokenFilter(e.target.value)} placeholder="0x…" spellCheck={false} />
+              </label>
+            </div>
+            <p className="hint">{filteredReceipts.length} of {receiptExport.receipts.length} receipt(s) shown</p>
             <table>
               <thead>
                 <tr>
@@ -471,7 +710,7 @@ export default function App() {
                 </tr>
               </thead>
               <tbody>
-                {receiptExport.receipts.map((entry, i) => {
+                {filteredReceipts.map(({ entry, index: i }) => {
                   const r = entry.receipt;
                   const v = verifications[i];
                   const hasToken = r.tokenIn !== ZERO_ADDRESS || r.tokenAmount !== "0" || r.tokenOut !== ZERO_ADDRESS;
@@ -479,6 +718,7 @@ export default function App() {
                     <tr key={`${r.executedTxHash}-${r.nonce}-${i}`}>
                       <td>{i}</td>
                       <td>
+                        <div className="human-action">{humanAction(r)}</div>
                         <div>policy <span className="mono">{r.policyId}</span> · nonce <span className="mono">{r.nonce}</span></div>
                         <div>target <span className="mono">{short(r.targetContract)}</span> · selector <span className="mono">{r.functionSelector}</span></div>
                         <div>value <span className="mono">{r.valueWei}</span> wei · tx <span className="mono">{short(r.executedTxHash)}</span></div>
@@ -495,6 +735,7 @@ export default function App() {
                       <td><span className={`badge ${entry.status === "anchored" ? "ok" : entry.status === "orphaned" ? "bad" : "warn"}`}>{entry.status}</span></td>
                       <td>{r.valid ? <span className="badge ok">valid</span> : <span className="badge bad">invalid</span>}</td>
                       <td>
+                        <button type="button" className="secondary" onClick={() => setSelectedIdx(i)}>Details</button>{" "}
                         <button type="button" className="secondary" onClick={() => verifyEntry(i, entry)}>
                           Verify inclusion
                         </button>
@@ -610,7 +851,7 @@ export default function App() {
         )}
       </section>
 
-      <section aria-label="Batches">
+      <section aria-label="Batches" id="batches">
         <h2>Batches</h2>
         <p className="hint">
           Anchored Merkle batches read from the ComplianceAnchor contract
@@ -671,6 +912,68 @@ export default function App() {
           recomputes, it does not attest.
         </p>
       </footer>
+      {selectedEntry && selectedIdx != null && (
+        <div className="drawer-backdrop" onClick={() => setSelectedIdx(null)}>
+          <aside className="drawer" onClick={(e) => e.stopPropagation()} aria-label="Receipt details">
+            <div className="close-row">
+              <h3>{humanAction(selectedEntry.receipt)}</h3>
+              <button type="button" className="secondary" onClick={() => setSelectedIdx(null)}>Close</button>
+            </div>
+            <dl className="kv">
+              <div><dt>Status</dt><dd><span className={`badge ${selectedEntry.status === "anchored" ? "ok" : selectedEntry.status === "orphaned" ? "bad" : "warn"}`}>{selectedEntry.status}</span></dd></div>
+              <div><dt>Valid</dt><dd>{selectedEntry.receipt.valid ? <span className="badge ok">valid</span> : <span className="badge bad">invalid</span>}</dd></div>
+              <div><dt>Policy · nonce</dt><dd className="mono">{selectedEntry.receipt.policyId} · {selectedEntry.receipt.nonce}</dd></div>
+              <div><dt>Target</dt><dd>
+                {explorerAddressUrl(selectedEntry.receipt.chainId, selectedEntry.receipt.targetContract) ? (
+                  <a className="ext-link mono" href={explorerAddressUrl(selectedEntry.receipt.chainId, selectedEntry.receipt.targetContract)!} target="_blank" rel="noreferrer">{short(selectedEntry.receipt.targetContract)}</a>
+                ) : <span className="mono">{short(selectedEntry.receipt.targetContract)}</span>}
+              </dd></div>
+              <div><dt>Selector</dt><dd className="mono">{selectedEntry.receipt.functionSelector}</dd></div>
+              <div><dt>Value</dt><dd className="mono">{selectedEntry.receipt.valueWei} wei</dd></div>
+              {(selectedEntry.receipt.tokenIn !== ZERO_ADDRESS || selectedEntry.receipt.tokenAmount !== "0") && (
+                <div><dt>Token leg</dt><dd className="mono">{selectedEntry.receipt.tokenAmount} of {short(selectedEntry.receipt.tokenIn)} → {short(selectedEntry.receipt.tokenOut)}</dd></div>
+              )}
+              <div><dt>Block · chain</dt><dd>{selectedEntry.receipt.blockNumber} · {chainName(selectedEntry.receipt.chainId)}</dd></div>
+              <div><dt>Timestamp</dt><dd>{fmtTs(selectedEntry.receipt.timestamp)}</dd></div>
+              <div><dt>Intent hash</dt><dd className="mono">{short(selectedEntry.receipt.intentHash, 18)}</dd></div>
+              <div><dt>Batch · leaf</dt><dd>{selectedEntry.batchIndex != null ? `#${selectedEntry.batchIndex}` : "—"} · leaf {selectedEntry.leafIndex ?? "—"}</dd></div>
+            </dl>
+            {explorerTxUrl(selectedEntry.receipt.chainId, selectedEntry.receipt.executedTxHash) && (
+              <p><a className="ext-link" href={explorerTxUrl(selectedEntry.receipt.chainId, selectedEntry.receipt.executedTxHash)!} target="_blank" rel="noreferrer">View transaction on explorer</a></p>
+            )}
+            <h3 style={{ fontSize: 15, marginTop: 22 }}>Merkle inclusion path</h3>
+            {merkleSteps(selectedEntry).length === 0 ? (
+              <p className="hint">No proof attached to this entry (not anchored yet).</p>
+            ) : (
+              <div className="merkle-steps">
+                {merkleSteps(selectedEntry).map((st) => (
+                  <div className="merkle-step" key={st.level}>
+                    <span className="lvl">L{st.level}</span>
+                    <span>sibling on the {st.side}</span>
+                    <span className="mono">{short(st.sibling, 14)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="row-actions">
+              <button type="button" onClick={() => verifyEntry(selectedIdx, selectedEntry)}>Verify inclusion</button>
+            </div>
+            {verifications[selectedIdx] && (
+              <div>
+                {verifications[selectedIdx]!.ok ? (
+                  <span className="badge ok">✓ verified locally</span>
+                ) : (
+                  <span className="badge bad">✗ failed</span>
+                )}
+                {verifications[selectedIdx]!.leaf && <div className="mono">leaf {short(verifications[selectedIdx]!.leaf, 18)}</div>}
+                {!verifications[selectedIdx]!.ok && <div className="hint">{verifications[selectedIdx]!.reason}</div>}
+              </div>
+            )}
+            <p className="hint">Anchored proves this receipt existed at anchor time. For a zero-knowledge attestation of the same intent, use the Verify ZK panel with its intent hash.</p>
+          </aside>
+        </div>
+      )}
     </main>
+    </div>
   );
 }

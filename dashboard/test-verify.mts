@@ -25,6 +25,7 @@ import {
   ZK_PUBLIC_SIGNAL_ORDER,
 } from "./src/lib/verify";
 import { zkProofToVerifyArgs } from "./src/lib/zk";
+import { activityByDay, explorerTxUrl, humanAction, merkleSteps } from "./src/lib/policy";
 import { computeAgentScoreLocal } from "./src/lib/score";
 import type { ComplianceReceiptV2, ReceiptExportEntry } from "./src/lib/types";
 
@@ -241,6 +242,26 @@ zkParseThrows("ZK parse rejects tampered proof point (empty string)", () =>
 zkParseThrows("ZK parse rejects proof point >= BN254 prime", () =>
   parseZkProof({ ...zkClone(), proof: { ...zkFixture.proof, a: [BN254_PRIME.toString(), "2"] } }),
 );
+
+
+// --- Dashboard v2 helpers (lib/policy) ---
+{
+  const r0 = receipts[0]!;
+  check("humanAction native send", humanAction(r0).startsWith("Send ") || humanAction(r0).startsWith("Call "));
+  const tok = { ...r0, tokenIn: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", tokenAmount: "60000000", tokenOut: "0x2222222222222222222222222222222222222222", functionSelector: "0xa9059cbb" } as typeof r0;
+  check("humanAction ERC20 transfer", humanAction(tok).startsWith("Transfer 60000000"));
+  const swap = { ...tok, functionSelector: "0x38ed1739" } as typeof r0;
+  check("humanAction swap", humanAction(swap).startsWith("Swap 60000000"));
+  check("explorer URL sepolia", explorerTxUrl(84532, "0xabc") === "https://sepolia.basescan.org/tx/0xabc");
+  check("explorer URL unknown chain null", explorerTxUrl(31337, "0xabc") === null);
+  const entries = receipts.map((receipt) => ({ receipt, status: "anchored" as const, batchRoot: null, batchIndex: null, leafIndex: 0, proof: [] }));
+  const days = activityByDay(entries);
+  check("activityByDay aggregates", days.length >= 1 && days.reduce((n, d) => n + d.count, 0) === entries.length);
+  const syn = { ...entries[0]!, leafIndex: 2, proof: ["0x01", "0x02"] as unknown as typeof entries[0]["proof"] };
+  const steps = merkleSteps(syn);
+  check("merkleSteps length matches proof", steps.length === 2);
+  check("merkleSteps sides from leafIndex bits", steps[0]!.side === "right" && steps[1]!.side === "left");
+}
 
 if (failures > 0) {
   // Throwing (rather than process.exit) keeps this file free of Node types

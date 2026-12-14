@@ -200,3 +200,100 @@ code, .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo
   .nav-links { gap: 18px; }
   section { padding: 20px; }
 }
+
+/* ---------- Dashboard v2: app shell ---------- */
+.app-shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; align-items: start; }
+.sidebar {
+  position: sticky; top: 0; height: 100vh; padding: 26px 20px;
+  border-right: 1px solid var(--line); background: rgba(7, 13, 24, 0.55);
+  display: flex; flex-direction: column; gap: 34px;
+}
+.side-nav { display: flex; flex-direction: column; gap: 4px; }
+.side-nav a {
+  color: var(--mist); text-decoration: none; font-size: 14px; font-weight: 500;
+  padding: 9px 12px; border-radius: 9px; transition: background 0.15s, color 0.15s;
+}
+.side-nav a:hover { background: rgba(255,255,255,0.05); color: var(--paper); }
+.side-status { margin-top: auto; font-size: 12px; color: var(--faint); line-height: 1.7; }
+.side-status .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--aegean-bright); margin-right: 7px; }
+.side-status .dot.down { background: #d9532c; }
+.content { min-width: 0; }
+.content .shell { padding-top: 0; }
+.topbar-title { font-family: "Space Grotesk", sans-serif; font-size: 15px; font-weight: 600; color: var(--paper); }
+.topbar-net { font-size: 12.5px; color: var(--mist); }
+@media (max-width: 880px) {
+  .app-shell { grid-template-columns: 1fr; }
+  .sidebar { position: static; height: auto; padding: 16px 20px; gap: 14px; border-right: none; border-bottom: 1px solid var(--line); }
+  .side-nav { flex-direction: row; flex-wrap: wrap; }
+  .side-status { margin-top: 0; }
+}
+
+/* ---------- Verdict header / gauge ---------- */
+.verdict-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; }
+.remaining-big { font-family: "Space Grotesk", sans-serif; font-size: 42px; font-weight: 700; color: var(--paper); line-height: 1.05; }
+.remaining-label { color: var(--mist); font-size: 13px; margin-top: 4px; }
+.gauge { height: 12px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; margin: 18px 0 8px; }
+.gauge > div { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--aegean), var(--aegean-bright)); transition: width 0.4s ease; }
+.gauge.hot > div { background: linear-gradient(90deg, #d9532c, #e0a23c); }
+.gauge-labels { display: flex; justify-content: space-between; font-size: 12px; color: var(--faint); }
+.verdict-meta { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 16px; font-size: 13px; color: var(--mist); }
+.verdict-meta b { color: var(--paper); font-weight: 600; }
+
+/* ---------- Portfolio / modules / filters ---------- */
+.lookup-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; margin-top: 14px; }
+.lookup-row label { flex: 1; min-width: 240px; }
+.id-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.id-chips button { padding: 6px 14px; font-size: 12.5px; }
+.module-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 14px; margin-top: 14px; }
+.module-card { border: 1px solid var(--line); border-radius: 12px; padding: 16px; background: rgba(255,255,255,0.025); }
+.module-card h3 { font-family: "Space Grotesk", sans-serif; font-size: 14px; margin: 0 0 4px; color: var(--paper); }
+.module-card .addr { font-size: 11.5px; color: var(--faint); margin-bottom: 10px; }
+.module-card dl { margin: 0; }
+.module-card .kv { grid-template-columns: 1fr; gap: 8px; }
+.filters { display: flex; gap: 10px; flex-wrap: wrap; margin: 14px 0; align-items: flex-end; }
+.filters label { min-width: 160px; flex: 1; }
+.filters select {
+  font: inherit; font-size: 14px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line-strong); background: rgba(0,0,0,0.28); color: var(--paper);
+}
+
+/* ---------- Activity chart ---------- */
+.activity-chart { width: 100%; height: auto; margin: 8px 0 16px; }
+.activity-chart rect { fill: var(--aegean); opacity: 0.85; }
+.activity-chart rect:hover { fill: var(--aegean-bright); }
+.activity-chart text { fill: var(--faint); font-size: 9px; font-family: "JetBrains Mono", monospace; }
+
+/* ---------- Receipt drawer ---------- */
+.drawer-backdrop {
+  position: fixed; inset: 0; z-index: 40; background: rgba(3, 6, 12, 0.62);
+  backdrop-filter: blur(3px); display: flex; justify-content: flex-end;
+}
+.drawer {
+  width: min(470px, 94vw); height: 100%; overflow-y: auto; padding: 26px 24px 40px;
+  background: #0a1526; border-left: 1px solid var(--line-strong);
+  animation: drawer-in 0.22s ease both;
+}
+@keyframes drawer-in { from { transform: translateX(28px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .drawer { animation: none; } }
+.drawer h3 { font-family: "Space Grotesk", sans-serif; font-size: 19px; color: var(--paper); margin: 0 0 4px; }
+.drawer .close-row { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 14px; }
+.merkle-steps { display: flex; flex-direction: column; gap: 0; margin: 12px 0; }
+.merkle-step { display: flex; gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--mist); }
+.merkle-step .lvl { font-family: "Space Grotesk", sans-serif; color: var(--gold-soft); font-weight: 700; min-width: 52px; }
+.ext-link { color: var(--aegean-bright); text-decoration: none; word-break: break-all; }
+.ext-link:hover { text-decoration: underline; }
+
+/* ---------- Skeletons ---------- */
+.skeleton {
+  height: 14px; border-radius: 6px; margin: 10px 0;
+  background: linear-gradient(90deg, rgba(255,255,255,0.06), rgba(255,255,255,0.14), rgba(255,255,255,0.06));
+  background-size: 200% 100%; animation: shimmer 1.4s infinite;
+}
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+.human-action { font-weight: 600; color: var(--paper); margin-bottom: 5px; font-size: 13.5px; }
+.filters select {
+  font: inherit; font-size: 14px; padding: 10px 12px; border-radius: 10px;
+  border: 1px solid var(--line-strong); background: rgba(0,0,0,0.28); color: var(--paper);
+}
+.drawer h4 { font-family: "Space Grotesk", sans-serif; color: var(--paper); }
