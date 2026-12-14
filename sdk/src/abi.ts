@@ -291,6 +291,177 @@ export const policyRegistryAbi = [
   },
 ] as const;
 
+/**
+ * Phase 4 — PolicyCommitmentRegistry (contracts/src/zk/PolicyCommitmentRegistry.sol).
+ * Commitments are keyed by (policyId, asset) per spec D5; registration is
+ * v1, supersede creates the next version (D8). `getCommitment` returns the
+ * current version's commitment plus the core-policy snapshot taken at
+ * registration (D7) so anyone can compare caps/expiry against the core
+ * registry. Keep in sync with the contract; integrator re-derives from
+ * `forge inspect` at Phase 4 integration.
+ */
+export const policyCommitmentRegistryAbi = [
+  {
+    type: "function",
+    name: "registerCommitment",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "asset", type: "address" },
+      { name: "policyCommitment", type: "bytes32" },
+      { name: "allowlistRoot", type: "bytes32" },
+      { name: "initialSpendState", type: "bytes32" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "supersedeCommitment",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "asset", type: "address" },
+      { name: "newCommitment", type: "bytes32" },
+      { name: "newAllowlistRoot", type: "bytes32" },
+      { name: "newInitialSpendState", type: "bytes32" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "getCommitment",
+    stateMutability: "view",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "asset", type: "address" },
+    ],
+    outputs: [
+      { name: "policyCommitment", type: "bytes32" },
+      { name: "allowlistRoot", type: "bytes32" },
+      { name: "initialSpendState", type: "bytes32" },
+      { name: "registered", type: "bool" },
+      { name: "version", type: "uint256" },
+      { name: "snapMaxPerTx", type: "uint256" },
+      { name: "snapMaxPerDay", type: "uint256" },
+      { name: "snapExpiry", type: "uint256" },
+      { name: "snapWindowStart", type: "uint256" },
+      { name: "snapSpent", type: "uint256" },
+      { name: "snapTimestamp", type: "uint256" },
+    ],
+  },
+  {
+    type: "event",
+    name: "CommitmentRegistered",
+    inputs: [
+      { name: "policyId", type: "uint256", indexed: true },
+      { name: "asset", type: "address", indexed: true },
+      { name: "policyCommitment", type: "bytes32", indexed: false },
+      { name: "allowlistRoot", type: "bytes32", indexed: false },
+      { name: "initialSpendState", type: "bytes32", indexed: false },
+      { name: "version", type: "uint256", indexed: false },
+    ],
+  },
+  {
+    type: "event",
+    name: "CommitmentSuperseded",
+    inputs: [
+      { name: "policyId", type: "uint256", indexed: true },
+      { name: "asset", type: "address", indexed: true },
+      { name: "newCommitment", type: "bytes32", indexed: false },
+      { name: "newAllowlistRoot", type: "bytes32", indexed: false },
+      { name: "newInitialSpendState", type: "bytes32", indexed: false },
+      { name: "version", type: "uint256", indexed: false },
+    ],
+  },
+] as const;
+
+/** Alias matching the contract name. */
+export const commitmentRegistryAbi = policyCommitmentRegistryAbi;
+
+/**
+ * Phase 4 — ZKComplianceVerifier (contracts/src/zk/ZKComplianceVerifier.sol).
+ * `submitProof` is permissionless and post-execution (D6): it requires the
+ * core nonce to already be used, advances the per-(policyId, asset) spend
+ * state, and burns the nullifier. The 9 public signals are assembled
+ * onchain in the locked circuit order (see sdk/src/zk.ts). `verifyProof`
+ * is the same argument list as a view passthrough for dashboards/eth_call.
+ * The six commitment/state arguments are bytes32 (field elements < the
+ * BN254 prime, zero-left-padded); proof points are uint256 arrays.
+ */
+export const zkComplianceVerifierAbi = [
+  {
+    type: "constructor",
+    inputs: [
+      { name: "registry", type: "address" },
+      { name: "commitments", type: "address" },
+      { name: "groth16Verifier", type: "address" },
+    ],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "submitProof",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "asset", type: "address" },
+      { name: "nonce", type: "uint256" },
+      { name: "policyCommitment", type: "bytes32" },
+      { name: "allowlistRoot", type: "bytes32" },
+      { name: "intentHash", type: "bytes32" },
+      { name: "nullifier", type: "bytes32" },
+      { name: "spendStateBefore", type: "bytes32" },
+      { name: "spendStateAfter", type: "bytes32" },
+      { name: "nowTs", type: "uint256" },
+      { name: "proofA", type: "uint256[2]" },
+      { name: "proofB", type: "uint256[2][2]" },
+      { name: "proofC", type: "uint256[2]" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "verifyProof",
+    stateMutability: "view",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "asset", type: "address" },
+      { name: "nonce", type: "uint256" },
+      { name: "policyCommitment", type: "bytes32" },
+      { name: "allowlistRoot", type: "bytes32" },
+      { name: "intentHash", type: "bytes32" },
+      { name: "nullifier", type: "bytes32" },
+      { name: "spendStateBefore", type: "bytes32" },
+      { name: "spendStateAfter", type: "bytes32" },
+      { name: "nowTs", type: "uint256" },
+      { name: "proofA", type: "uint256[2]" },
+      { name: "proofB", type: "uint256[2][2]" },
+      { name: "proofC", type: "uint256[2]" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  {
+    type: "event",
+    name: "ProofVerified",
+    inputs: [
+      { name: "policyId", type: "uint256", indexed: true },
+      { name: "asset", type: "address", indexed: true },
+      { name: "intentHash", type: "bytes32", indexed: true },
+      { name: "nullifier", type: "bytes32", indexed: false },
+      { name: "spendStateAfter", type: "bytes32", indexed: false },
+    ],
+  },
+  { type: "error", name: "NotRegistered", inputs: [] },
+  { type: "error", name: "CommitmentMismatch", inputs: [] },
+  { type: "error", name: "StateMismatch", inputs: [] },
+  { type: "error", name: "NullifierUsed", inputs: [] },
+  { type: "error", name: "NonceNotExecuted", inputs: [] },
+  { type: "error", name: "InvalidProof", inputs: [] },
+] as const;
+
+/** Alias matching the contract name. */
+export const zkVerifierAbi = zkComplianceVerifierAbi;
+
 export const complianceAnchorAbi = [
   {
     type: "function",

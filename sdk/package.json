@@ -7,17 +7,20 @@
   "exports": {
     ".": "./src/index.ts",
     "./agent-sdk": "./src/agent-sdk.ts",
-    "./verifier": "./src/verifier.ts"
+    "./verifier": "./src/verifier.ts",
+    "./zk": "./src/zk.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "demo": "tsx examples/demo.ts",
     "test:receipts": "tsx test/receipts.ts",
     "test:pipeline": "tsx test/pipeline.ts",
+    "test:zk": "tsx test/zk.ts",
     "pipeline": "tsx examples/pipeline.ts",
     "build": "tsc"
   },
   "dependencies": {
+    "circomlibjs": "^0.1.7",
     "viem": "^2.21.0"
   },
   "devDependencies": {
