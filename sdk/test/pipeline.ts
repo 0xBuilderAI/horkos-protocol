@@ -450,4 +450,150 @@ console.log("startPipeline OK — wiring + stop handle");
 }
 console.log("ERC-8004 OK — evidence builder, submit, defensive status read");
 
+// --- Near-cap alerts: threshold, silence, cooldown, failure, no-webhook ---
+{
+  const origFetch = globalThis.fetch;
+  const fakeSubmitter = async ({ root }: { root: Hex }) => ({
+    txHash: ("0x" + "ab".repeat(32)) as Hex, root, batchIndex: 9,
+  });
+  const alertClient = (spent: bigint, cap: bigint) => ({
+    readContract: async ({ functionName }: { functionName: string }) =>
+      functionName === "spentInCurrentWindow"
+        ? spent
+        : { maxSpendPerDay: cap, maxSpendPerTx: cap, spentInWindow: spent },
+  });
+  const REG = "0x5FbDB2315678afecb367f032d93f642f64180aa3" as const;
+
+  // Threshold crossing fires exactly once per batch (unique policyId).
+  {
+    const journal = new FileReceiptJournal(join(dir, "alert-fire.jsonl"));
+    await journal.append(entry(mkReceipt({ policyId: "7" })));
+    await journal.append(entry(mkReceipt({ policyId: "7" })));
+    const calls: { url: unknown; init?: RequestInit | undefined }[] = [];
+    globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+      calls.push({ url, init });
+      return { ok: true, status: 200 } as Response;
+    }) as typeof fetch;
+    try {
+      const scheduler = new AnchorScheduler({
+        journal, publicClient: alertClient(900n, 1000n) as never, registryAddress: REG,
+        alertWebhookUrl: "https://alerts.example.test/hook",
+        batchSize: 2, maxAgeSeconds: 3600, nowSeconds: () => now, submitter: fakeSubmitter,
+      });
+      const acted = await scheduler.tick();
+      assert.ok(acted && !acted.manual, "alert tick must still anchor");
+      assert.equal(calls.length, 1, "two receipts, one policy → exactly one alert");
+      assert.equal(calls[0]!.url, "https://alerts.example.test/hook");
+      assert.equal(calls[0]!.init?.method, "POST");
+      const body = JSON.parse(String(calls[0]!.init?.body));
+      assert.equal(body.event, "near_cap");
+      assert.equal(body.policyId, "7");
+      assert.equal(body.spent, "900");
+      assert.equal(body.cap, "1000");
+      assert.equal(body.percent, 90);
+      assert.equal(typeof body.timestamp, "number");
+      assert.ok((await journal.list()).every((e) => e.status === "anchored"));
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  }
+
+  // Below threshold: silent. Cooldown (short) suppresses then re-fires.
+  {
+    const journal = new FileReceiptJournal(join(dir, "alert-quiet.jsonl"));
+    await journal.append(entry(mkReceipt({ policyId: "8" })));
+    const calls: { body?: string }[] = [];
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      calls.push({ body: init?.body as string });
+      return { ok: true, status: 200 } as Response;
+    }) as typeof fetch;
+    try {
+      const quiet = new AnchorScheduler({
+        journal, publicClient: alertClient(500n, 1000n) as never, registryAddress: REG,
+        alertWebhookUrl: "https://alerts.example.test/hook",
+        batchSize: 1, maxAgeSeconds: 3600, nowSeconds: () => now, submitter: fakeSubmitter,
+      });
+      await quiet.tick();
+      assert.equal(calls.length, 0, "50% spent is below the 85% default → silent");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    const journal2 = new FileReceiptJournal(join(dir, "alert-cooldown.jsonl"));
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      calls.push({ body: init?.body as string });
+      return { ok: true, status: 200 } as Response;
+    }) as typeof fetch;
+    try {
+      const scheduler = new AnchorScheduler({
+        journal: journal2, publicClient: alertClient(900n, 1000n) as never, registryAddress: REG,
+        alertWebhookUrl: "https://alerts.example.test/hook", alertCooldownMs: 20,
+        batchSize: 1, maxAgeSeconds: 3600, nowSeconds: () => now, submitter: fakeSubmitter,
+      });
+      await journal2.append(entry(mkReceipt({ policyId: "9" })));
+      await scheduler.tick();
+      assert.equal(calls.length, 1);
+      await journal2.append(entry(mkReceipt({ policyId: "9" })));
+      await scheduler.tick();
+      assert.equal(calls.length, 1, "repeat within cooldown must be suppressed");
+      await new Promise((r) => setTimeout(r, 30));
+      await journal2.append(entry(mkReceipt({ policyId: "9" })));
+      await scheduler.tick();
+      assert.equal(calls.length, 2, "alert fires again after cooldown elapses");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  }
+
+  // Fetch failure never throws and anchoring still completes.
+  {
+    const journal = new FileReceiptJournal(join(dir, "alert-fail.jsonl"));
+    await journal.append(entry(mkReceipt({ policyId: "10" })));
+    globalThis.fetch = (async () => {
+      throw new Error("webhook down");
+    }) as typeof fetch;
+    const origError = console.error;
+    let logged = 0;
+    console.error = () => { logged += 1; };
+    try {
+      const scheduler = new AnchorScheduler({
+        journal, publicClient: alertClient(950n, 1000n) as never, registryAddress: REG,
+        alertWebhookUrl: "https://alerts.example.test/hook",
+        batchSize: 1, maxAgeSeconds: 3600, nowSeconds: () => now, submitter: fakeSubmitter,
+      });
+      const acted = await scheduler.tick();
+      assert.ok(acted && !acted.manual, "fetch failure must not break anchoring");
+      assert.equal((await journal.list())[0]!.status, "anchored");
+      assert.ok(logged >= 1, "fetch failure must be logged to stderr");
+    } finally {
+      globalThis.fetch = origFetch;
+      console.error = origError;
+    }
+  }
+
+  // No webhook configured: behavior unchanged, fetch untouched.
+  {
+    const journal = new FileReceiptJournal(join(dir, "alert-none.jsonl"));
+    await journal.append(entry(mkReceipt({ policyId: "11" })));
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return { ok: true, status: 200 } as Response;
+    }) as typeof fetch;
+    try {
+      const scheduler = new AnchorScheduler({
+        journal, publicClient: alertClient(990n, 1000n) as never, registryAddress: REG,
+        batchSize: 1, maxAgeSeconds: 3600, nowSeconds: () => now, submitter: fakeSubmitter,
+      });
+      const acted = await scheduler.tick();
+      assert.ok(acted && !acted.manual);
+      assert.equal(fetchCalls, 0, "no webhook URL → no alert POST");
+      assert.equal((await journal.list())[0]!.status, "anchored");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  }
+}
+console.log("near-cap alerts OK — threshold once, below silent, cooldown, failure-safe, no-webhook unchanged");
+
 console.log("pipeline OK — all suites passed");

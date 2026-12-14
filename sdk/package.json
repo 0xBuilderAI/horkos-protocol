@@ -8,7 +8,8 @@
     ".": "./src/index.ts",
     "./agent-sdk": "./src/agent-sdk.ts",
     "./verifier": "./src/verifier.ts",
-    "./zk": "./src/zk.ts"
+    "./zk": "./src/zk.ts",
+    "./report": "./src/report.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -16,7 +17,9 @@
     "test:receipts": "tsx test/receipts.ts",
     "test:pipeline": "tsx test/pipeline.ts",
     "test:zk": "tsx test/zk.ts",
+    "test:report": "tsx test/report.ts",
     "pipeline": "tsx examples/pipeline.ts",
+    "quickstart": "tsx examples/quickstart.ts",
     "build": "tsc"
   },
   "dependencies": {

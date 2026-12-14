@@ -7,20 +7,20 @@ import {ZKComplianceVerifier} from "../src/zk/ZKComplianceVerifier.sol";
 import {Groth16Verifier} from "../src/zk/GeneratedGroth16Verifier.sol";
 import {Test} from "forge-std/Test.sol";
 
-/// @dev Integration: REAL generated Groth16 verifier (spike fixture, dev ceremony)
-///      + wrapper + commitment registry + core registry usedNonce binding.
-///      Signal 2 below is the Poseidon intent commitment (variant B), NOT an
-///      EIP-712 hash — binding to the executed tx is by offchain recomputation
-///      from calldata (see spec D11); this test pins the onchain path.
+/// @dev Integration (Phase 5): REAL generated Groth16 verifier (swap-scope
+///      circuit C, dev ceremony) + wrapper + commitment registry + core
+///      usedNonce binding, using the canonical swap fixture
+///      (contracts/test/fixtures/zk-test-vector-swap.json). Signal 2 is the
+///      Poseidon intent commitment (variant B/C semantics, spec D11) — binding
+///      to the executed tx is by offchain recomputation from calldata.
 contract ZKIntegrationTest is Test {
-    bytes32 internal constant SIG_COMMITMENT = bytes32(0x2488ec328a676c416099577eb7b42c18342db0673bf2cbb19b0c3024433d312c);
-    bytes32 internal constant SIG_ALLOWLIST_ROOT = bytes32(0x0609aee23130fe66087fa34871d3a59aa9beecd9424d64197615f882095ac3fd);
-    bytes32 internal constant SIG_INTENT = bytes32(0x21ae8f8414905a1ab6502e9b71ae43dbde58d7628285eafdbca8d91d5136775d);
+    bytes32 internal constant SIG_COMMITMENT = bytes32(0x1125dccb138af6c2b5af1b04818c0a6559b057a193ba413e9e26fba479c8401d);
+    bytes32 internal constant SIG_ALLOWLIST_ROOT = bytes32(0x2d4abb742a6dbcf9e96c57fff6c0e6f542ed9f2ec170c0cd639c3da6681593c7);
+    bytes32 internal constant SIG_INTENT = bytes32(0x03ade2c24fbd6d6325a08a252fb9916bb423e1b57a3d04009afca81687a407f6);
     bytes32 internal constant SIG_NULLIFIER = bytes32(0x0b6d803f31d7ef36c7fcfc9bf8c83ac6ce66480dc6d4d94fd03726dc23bfdbc1);
-    bytes32 internal constant SIG_STATE_BEFORE = bytes32(0x09a625d648183ddc23ca9ffa3794a86649fa781a3f393088d524ac6e82bf8469);
-    bytes32 internal constant SIG_STATE_AFTER = bytes32(0x15e1b5bb993b6759226439b177c5a0596cb561913bea952cb9c03d002eab1533);
-    address internal constant ASSET = 0x1111111111111111111111111111111111111111;
-    address internal constant TARGET = 0x2222222222222222222222222222222222222222;
+    bytes32 internal constant SIG_STATE_BEFORE = bytes32(0x0af87fc8e3efcb5e72e33256b8a1c44a03a3c929f7d64cba5dbf60ad727e413b);
+    bytes32 internal constant SIG_STATE_AFTER = bytes32(0x1ece3f0b0fcd623000f3b22ed4f08d148eae8458de397a9229a4209ec11b8f5a);
+    address internal constant ROUTER = 0x3333333333333333333333333333333333333333;
     uint256 internal constant NOW_TS = 1700000000;
     uint256 internal constant NONCE = 7;
 
@@ -45,20 +45,20 @@ contract ZKIntegrationTest is Test {
         wrapper = new ZKComplianceVerifier(address(registry), address(commitments), address(groth16));
 
         address[] memory targets = new address[](1);
-        targets[0] = TARGET;
+        targets[0] = ROUTER;
         vm.prank(owner);
         uint256 policyId = registry.createPolicy(agent, 10 ether, 10 ether, targets, NOW_TS + 2592000);
         assertEq(policyId, 1);
         vm.prank(owner);
         registry.deposit{value: 1 ether}(policyId);
 
-        // Execute the canonical intent (nonce 7) so usedNonce[1][7] is true (D6).
+        // Execute the canonical ETH-in swap intent (nonce 7) so usedNonce[1][7] is true (D6).
         PolicyRegistry.Intent memory intent = PolicyRegistry.Intent({
             policyId: 1,
-            targetContract: TARGET,
-            functionSelector: bytes4(0xa9059cbb),
-            calldataPayload: hex"a9059cbb00000000000000000000000022222222222222222222222222222222222222220000000000000000000000000000000000000000000000000000000003938700",
-            value: 0,
+            targetContract: ROUTER,
+            functionSelector: bytes4(0x7ff36ab5),
+            calldataPayload: hex"7ff36ab50000000000000000000000000000000000000000000000000000000003473bc000000000000000000000000000000000000000000000000000000000000000800000000000000000000000004444444444444444444444444444444444444444000000000000000000000000000000000000000000000000000000006553ff10000000000000000000000000000000000000000000000000000000000000000200000000000000000000000066666666666666666666666666666666666666660000000000000000000000007777777777777777777777777777777777777777",
+            value: 60000000,
             timestamp: NOW_TS + 3600,
             nonce: NONCE
         });
@@ -79,37 +79,33 @@ contract ZKIntegrationTest is Test {
         registry.verifyAndExecuteIntent(intent, abi.encodePacked(r, s, v));
 
         vm.prank(owner);
-        commitments.registerCommitment(1, ASSET, SIG_COMMITMENT, SIG_ALLOWLIST_ROOT, SIG_STATE_BEFORE);
+        commitments.registerCommitment(1, address(0), SIG_COMMITMENT, SIG_ALLOWLIST_ROOT, SIG_STATE_BEFORE);
     }
 
     function _fixtureProof() internal pure returns (uint256[8] memory proof) {
-        proof = [3970291917122768313985176466521885828603761404131053924364521918839344338515, 13505995559188413283511501088873075235264372406895771575452242372875412395268, 5557421886910639413942434341390648964895254007663880364468041517514545000012, 9075979218467055340007901527941491304598336727694211095176579428173822328261, 4888521401892018192136369347797626944093918130490217894178549897192572790165, 19319449261920363002391642530717757930251181739661410468057121544101097916828, 6090473114269971852705834091768604751514622801776754889108979281002606743522, 4586497083559229713416764176499581088290024135766345182438565067334599742606];
-        // flattened in Solidity G2 order [a0,a1,b01,b00,b11,b10,c0,c1] (snarkjs exportSolidityCalldata)
+        proof = [21655631039564508536916386388571668330758474354989766073127524133523693367105, 17397931151888666580409236155544170625363122938787536230085480962904660960266, 2734164780712921738542359004626620835435075578500511004657020446123669484495, 12734048898735390557113118254406271168418711151964084768245733836078420463530, 14682998789817347176168663104613853667712717612544554367641154355375993418937, 3282672148750530834243230518355720947241473585284558006558684216755450696563, 16008601851929326385533578451166630386890335425546189064573561672930263749956, 11839082730199506367945705054192326793394130985764042013191634478045013877081];
     }
 
-    function test_RealFixtureProofVerifiesAndAdvancesState() public {
-        // View passthrough (dashboard path): no state/nullifier checks, Groth16 only.
+    function test_RealSwapFixtureProofVerifiesAndAdvancesState() public {
         assertTrue(
             wrapper.verifyProof(
-                1, ASSET, NONCE, SIG_COMMITMENT, SIG_ALLOWLIST_ROOT, SIG_INTENT, SIG_NULLIFIER,
+                1, address(0), NONCE, SIG_COMMITMENT, SIG_ALLOWLIST_ROOT, SIG_INTENT, SIG_NULLIFIER,
                 SIG_STATE_BEFORE, SIG_STATE_AFTER, NOW_TS, _fixtureProof()
             )
         );
 
         wrapper.submitProof(
-            1, ASSET, NONCE, SIG_COMMITMENT, SIG_ALLOWLIST_ROOT, SIG_INTENT, SIG_NULLIFIER,
+            1, address(0), NONCE, SIG_COMMITMENT, SIG_ALLOWLIST_ROOT, SIG_INTENT, SIG_NULLIFIER,
             SIG_STATE_BEFORE, SIG_STATE_AFTER, NOW_TS, _fixtureProof()
         );
-        assertEq(wrapper.currentSpendState(1, ASSET), SIG_STATE_AFTER);
+        assertEq(wrapper.currentSpendState(1, address(0)), SIG_STATE_AFTER);
         assertTrue(wrapper.usedNullifier(SIG_NULLIFIER));
 
-        // Replay: same proof must be rejected (state has advanced; the state
-        // check fires before the nullifier check in the wrapper).
         vm.expectRevert(
-            abi.encodeWithSelector(ZKComplianceVerifier.StateMismatch.selector, uint256(1), ASSET)
+            abi.encodeWithSelector(ZKComplianceVerifier.StateMismatch.selector, uint256(1), address(0))
         );
         wrapper.submitProof(
-            1, ASSET, NONCE, SIG_COMMITMENT, SIG_ALLOWLIST_ROOT, SIG_INTENT, SIG_NULLIFIER,
+            1, address(0), NONCE, SIG_COMMITMENT, SIG_ALLOWLIST_ROOT, SIG_INTENT, SIG_NULLIFIER,
             SIG_STATE_BEFORE, SIG_STATE_AFTER, NOW_TS, _fixtureProof()
         );
     }

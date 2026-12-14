@@ -25,6 +25,9 @@ import {
   ZK_PUBLIC_SIGNAL_ORDER,
 } from "./src/lib/verify";
 import { zkProofToVerifyArgs } from "./src/lib/zk";
+import { activityByDay, allowancePercent, capFleetIds, explorerTxUrl, humanAction, isNearCap, latestPolicyIds, mergePolicyIds, merkleSteps, policyStatus } from "./src/lib/policy";
+import { chainForRpc, parseCapEther, validatePolicyDraft } from "./src/lib/wallet";
+import { generateGovernanceReport } from "./src/lib/report";
 import { computeAgentScoreLocal } from "./src/lib/score";
 import type { ComplianceReceiptV2, ReceiptExportEntry } from "./src/lib/types";
 
@@ -241,6 +244,57 @@ zkParseThrows("ZK parse rejects tampered proof point (empty string)", () =>
 zkParseThrows("ZK parse rejects proof point >= BN254 prime", () =>
   parseZkProof({ ...zkClone(), proof: { ...zkFixture.proof, a: [BN254_PRIME.toString(), "2"] } }),
 );
+
+
+// --- Dashboard v2 helpers (lib/policy) ---
+{
+  const r0 = receipts[0]!;
+  check("humanAction native send", humanAction(r0).startsWith("Send ") || humanAction(r0).startsWith("Call "));
+  const tok = { ...r0, tokenIn: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", tokenAmount: "60000000", tokenOut: "0x2222222222222222222222222222222222222222", functionSelector: "0xa9059cbb" } as typeof r0;
+  check("humanAction ERC20 transfer", humanAction(tok).startsWith("Transfer 60000000"));
+  const swap = { ...tok, functionSelector: "0x38ed1739" } as typeof r0;
+  check("humanAction swap", humanAction(swap).startsWith("Swap 60000000"));
+  check("explorer URL sepolia", explorerTxUrl(84532, "0xabc") === "https://sepolia.basescan.org/tx/0xabc");
+  check("explorer URL unknown chain null", explorerTxUrl(31337, "0xabc") === null);
+  const entries = receipts.map((receipt) => ({ receipt, status: "anchored" as const, batchRoot: null, batchIndex: null, leafIndex: 0, proof: [] }));
+  const days = activityByDay(entries);
+  check("activityByDay aggregates", days.length >= 1 && days.reduce((n, d) => n + d.count, 0) === entries.length);
+  const syn = { ...entries[0]!, leafIndex: 2, proof: ["0x01", "0x02"] as unknown as typeof entries[0]["proof"] };
+  const steps = merkleSteps(syn);
+  check("merkleSteps length matches proof", steps.length === 2);
+  check("merkleSteps sides from leafIndex bits", steps[0]!.side === "right" && steps[1]!.side === "left");
+}
+
+// --- Fleet helpers + governance report mirror (Phase 5) ---
+{
+  check("mergePolicyIds dedupe/sort", JSON.stringify(mergePolicyIds(["3", "1", "3", 2n, null, "x"])) === JSON.stringify(["1", "2", "3"]));
+  const cap = capFleetIds(Array.from({ length: 25 }, (_, i) => String(i + 1)));
+  check("capFleetIds truncates at 20", cap.ids.length === 20 && cap.total === 25 && cap.truncated);
+  check("isNearCap boundaries", isNearCap(85n, 100n) && !isNearCap(84n, 100n) && isNearCap(101n, 100n) && !isNearCap(0n, 0n));
+  check("allowancePercent", allowancePercent(50n, 100n) === 50 && allowancePercent(1n, 0n) === null);
+  check("policyStatus derivation", policyStatus({ revoked: true, expiryTimestamp: 1n }) === "revoked" && policyStatus({ revoked: false, expiryTimestamp: 1n }, 2000000000) === "expired" && policyStatus({ revoked: false, expiryTimestamp: 9999999999n }, 1700000000) === "active");
+  const entries = receipts.map((receipt) => ({ receipt, status: "anchored" as const, batchRoot: null, batchIndex: null, leafIndex: 0, proof: [] }));
+  const md = generateGovernanceReport({
+    policyId: "1",
+    policy: { owner: receipts[0]!.owner, agent: receipts[0]!.agent, maxSpendPerTx: 1000000000000000000n, maxSpendPerDay: 1500000000000000000n, expiryTimestamp: 2000000000n, windowStart: 1700000000n, spentInWindow: 0n, revoked: false },
+    owner: receipts[0]!.owner, agent: receipts[0]!.agent,
+    registry: receipts[0]!.registry, receipts: entries, generatedAt: 1700000100,
+  });
+  check("governance report sections", md.includes("Horkos") && md.toLowerCase().includes("receipt") && md.includes(receipts[0]!.executedTxHash));
+}
+
+// --- Phase 6 wizard validators + network helpers ---
+{
+  const throws = (fn: () => unknown): boolean => { try { fn(); return false; } catch { return true; } };
+  check("parseCapEther parses decimals", parseCapEther("0.5") === 500000000000000000n && parseCapEther("0") === 0n);
+  check("parseCapEther rejects negative/garbage", throws(() => parseCapEther("-1")) && throws(() => parseCapEther("abc")) && throws(() => parseCapEther("")));
+  const okDraft = validatePolicyDraft({ agent: "0x1111111111111111111111111111111111111111", perTxEther: "0.1", perDayEther: "0.5", targetsText: "0x2222222222222222222222222222222222222222\n0x2222222222222222222222222222222222222222", expiryDays: "30" });
+  check("validatePolicyDraft dedupes targets", okDraft.targets.length === 1 && okDraft.maxPerTx === 100000000000000000n);
+  check("validatePolicyDraft rejects perDay<perTx", throws(() => validatePolicyDraft({ agent: okDraft.agent, perTxEther: "0.5", perDayEther: "0.1", targetsText: "0x2222222222222222222222222222222222222222", expiryDays: "30" })));
+  check("validatePolicyDraft rejects bad agent/empty targets/expiry bounds", throws(() => validatePolicyDraft({ agent: "0x0000000000000000000000000000000000000000", perTxEther: "0.1", perDayEther: "0.5", targetsText: "0x2222222222222222222222222222222222222222", expiryDays: "30" })) && throws(() => validatePolicyDraft({ agent: okDraft.agent, perTxEther: "0.1", perDayEther: "0.5", targetsText: "", expiryDays: "30" })) && throws(() => validatePolicyDraft({ agent: okDraft.agent, perTxEther: "0.1", perDayEther: "0.5", targetsText: "0x2222222222222222222222222222222222222222", expiryDays: "3651" })));
+  check("latestPolicyIds descending slice", latestPolicyIds(25n).join(",") === "25,24,23,22,21,20,19,18,17,16" && latestPolicyIds(3n).join(",") === "3,2,1" && latestPolicyIds(0n).length === 0);
+  check("chainForRpc anvil/sepolia", chainForRpc("http://127.0.0.1:8545").id === 31337 && chainForRpc("https://sepolia.base.org").id === 84532);
+}
 
 if (failures > 0) {
   // Throwing (rather than process.exit) keeps this file free of Node types

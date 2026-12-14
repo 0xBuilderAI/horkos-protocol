@@ -1,8 +1,16 @@
-# Horkos Protocol — Verifiable Agent Intent Protocol (Phase 1 MVP)
+# Horkos Protocol — Verifiable Agent Intent Protocol
 
 Decentralized middleware letting an AI agent execute on-chain calls against an
 **immutable, user-defined policy** — the agent holds only a scoped session key
 and never the owner's master key or funds. Target: Base Sepolia (chain 84532).
+
+**Status (Phases 1–6):** core registry, ERC-20/swap/strategy modules, anchored
+receipt pipeline, tabbed dashboard (policy wizard, fleet view, receipt explorer,
+ZK verify), and ZK compliance proofs (Circom/Groth16, private prover) are built
+and tested (79 Forge tests + SDK/dashboard suites, CI green). Contracts are
+Sepolia-ready via `DeployPhase3/4/5` scripts but **not yet deployed**; the ZK
+verifier uses a dev ceremony (testnet only) and no external audit has been
+completed yet — see `docs/STRATEGY.md` and `SECURITY.md`.
 
 ```
 sdk/src/agent-sdk.ts   signs an EIP-712 Intent with the session key (no raw tx)
@@ -10,7 +18,7 @@ sdk/src/agent-sdk.ts   signs an EIP-712 Intent with the session key (no raw tx)
         ▼
 sdk/src/verifier.ts    permissionless: recovers signer, reads policy on-chain,
         │              re-checks all rules, simulates validateIntent,
-        │              emits ProofOfCompliance (noop-mvp; ZK ProofProvider seam)
+        │              emits ProofOfCompliance (ZK ProofProvider: local/hosted prover, Phase 4)
         ▼  (relayer)
 contracts/src/PolicyRegistry.sol   source of truth: re-validates EVERYTHING
                                    atomically, charges the 24h window, burns
@@ -41,10 +49,13 @@ contracts/src/interfaces/IPolicyModule.sol   ERC-7579-style veto-only hooks
   can reject; they can never loosen core rules, and only a policy's own
   owner can attach one (max 8/policy, bounded gas).
 
-Known Phase-1 limits (documented, not hidden): execution moves native ETH
-value; ERC-20 amount decoding is a Phase-2 PolicyModule. The 24h limit is a
-window anchored at first spend (reset 24h later), not a sliding checkpoint
-queue. Formal audit required before any mainnet value.
+Known limits (documented, not hidden): core execution moves native ETH;
+ERC-20 and swap amounts are enforced by modules (Phase 2/5). The 24h limit is
+a window anchored at first spend (reset 24h later), not a sliding checkpoint
+queue. ZK proofs cover native + ERC-20 transfers and ETH-in swaps (token-in
+swaps over 256 bytes of calldata are Phase 5.1); the verifier uses a dev
+ceremony (testnet only). Formal audit + production MPC ceremony are required
+before any mainnet value.
 
 ## 0. Pseudonymous git identity (repo-local only)
 
@@ -206,6 +217,46 @@ Design: `docs/superpowers/specs/2026-12-15-horkos-phase4-design.md` (incl. build
 - Tests: `forge test` (58), `sdk` typecheck + `test:zk`, dashboard `test-verify`.
 - **Phase 4 local E2E**: `npx tsx examples/phase4-e2e.ts` (see file header) → transfer executes →
   local prover proves → state chains twice → replay rejected → `PHASE4 E2E OK`.
+
+## Phase 5 — fleet accountability, strategy guardrails, privacy extension
+
+Spec: `docs/superpowers/specs/2026-12-15-horkos-phase5-design.md` · Plan: `docs/superpowers/plans/2026-12-15-horkos-phase5.md`
+
+- **Fleet accountability** — dashboard fleet home (all policies for an owner/agent with
+  allowance gauges + near-cap flags, click-to-load) and a **governance report generator**
+  (`sdk/src/report.ts` + dashboard mirror): one-click markdown assembled from the policy
+  snapshot and anchored receipts, ready to attach to a DAO proposal.
+- **Strategy guardrail modules** — `TimeWindowModule` (absolute spend windows),
+  `SlippageFloorModule` (amountOutMin floors on the guarded router, fail-closed),
+  `OraclePauseModule` (Chainlink staleness/deviation pause, fail-closed). All veto-only,
+  one-shot owner config, following the ERC-20/SwapGuard patterns. Deploy:
+  `contracts/script/DeployPhase5Modules.s.sol` (needs `REGISTRY_ADDRESS`).
+- **Privacy extension** — swap-scope circuit C (ETH-in + exact-in swap amount derivation;
+  7,031 constraints, ~1.0s prove, ~271k gas verify — dev ceremony, D10), regenerated
+  Groth16 verifier + swap fixture, and a hosted prover service in the **private** repo
+  (`POST /prove` + `/health`, API-key auth, localhost-only by default). Circuit/prover
+  sources remain private; only verifier + fixtures are public.
+- Tests: `forge test` (79), sdk suites incl. `test:report`, dashboard build + `test-verify`.
+- **Phase 5 local E2E**: `npx tsx examples/phase5-e2e.ts` (see file header) → ETH-in swap
+  executes → local prover proves → spend state chains twice → replay rejected → `PHASE5 E2E OK`.
+
+## Phase 6 — pre-deploy feature sprint
+
+Spec: `docs/superpowers/specs/2026-12-15-horkos-phase6-design.md` · Plan: `docs/superpowers/plans/2026-12-15-horkos-phase6.md`
+
+- **Policy-creation wizard** (dashboard Overview) — connect an injected wallet, set agent
+  session key, ETH caps, targets and expiry with field-level validation *before* any wallet
+  prompt, create the policy onchain, optional deposit, lands on `#/agent/<id>`.
+- **Network home** — protocol totals (policies / batches / receipts anchored) and the
+  latest-10 policies from chain reads, each degrading independently when unreadable.
+- **Near-cap alerts** — pipeline POSTs a `near_cap` JSON webhook when an agent crosses
+  85% (configurable) of its daily cap after anchoring, with per-policy cooldown;
+  failures never break anchoring (`HORKOS_ALERT_WEBHOOK_URL` etc. in `examples/pipeline.ts`).
+- **SDK quickstart** — `cd sdk && npm run quickstart` (Anvil + `forge build` artifacts):
+  deploys registry+anchor, creates a policy, executes one agent intent, prints the
+  dashboard deep link. No key literals (mnemonic-derived Anvil accounts).
+- Deploy-prep: `LICENSE` (MIT open-core, prover carve-out), `SECURITY.md`,
+  `CONTRIBUTING.md`, CI on every push/PR (`.github/workflows/ci.yml`).
 
 ## Layout
 
