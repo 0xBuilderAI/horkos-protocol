@@ -4,7 +4,7 @@
  * Local ABIs only (mirrors contracts); no SDK imports, per dashboard policy.
  */
 import type { Address } from "viem";
-import type { ComplianceReceiptV2, ReceiptExportEntry } from "./types";
+import type { ComplianceReceiptV2, PolicyView, ReceiptExportEntry } from "./types";
 
 export const portfolioReadAbi = [
   {
@@ -146,4 +146,107 @@ export function chainName(chainId: number): string {
     case 31337: return "Anvil (local)";
     default: return `Chain ${chainId}`;
   }
+}
+
+// --- Fleet helpers (Phase 5) ---
+export const FLEET_MAX_READS = 20;
+export const NEAR_CAP_PERCENT = 85;
+
+export type PolicyStatus = "revoked" | "expired" | "active";
+
+function canonicalPolicyId(value: string | bigint | number | null | undefined): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  try {
+    const n = BigInt(value);
+    if (n < 0n) return null;
+    return n.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Merge candidate policy ID lists: canonicalize (decimal strings, bigint
+ * and padded forms collapse), drop invalid/empty entries, dedupe, and
+ * sort ascending numerically.
+ */
+export function mergePolicyIds(
+  ...lists: readonly (readonly (string | bigint | number | null | undefined)[])[]
+): string[] {
+  const seen = new Set<string>();
+  for (const list of lists) {
+    for (const raw of list) {
+      const id = canonicalPolicyId(raw);
+      if (id !== null) seen.add(id);
+    }
+  }
+  return [...seen].sort((a, b) => {
+    const ai = BigInt(a);
+    const bi = BigInt(b);
+    return ai < bi ? -1 : ai > bi ? 1 : 0;
+  });
+}
+
+/** Distinct policy IDs referenced by a receipts export (untrusted file —
+ *  used only as read candidates; every row is re-read onchain). */
+export function policyIdsFromReceipts(
+  entries: readonly ReceiptExportEntry[] | null | undefined,
+): string[] {
+  if (!entries) return [];
+  return mergePolicyIds(entries.map((e) => e.receipt.policyId));
+}
+
+export interface FleetCapResult {
+  ids: string[];
+  total: number;
+  truncated: boolean;
+}
+
+/** Cap onchain fleet reads at `max` IDs, flagging truncation. */
+export function capFleetIds(ids: readonly string[], max: number = FLEET_MAX_READS): FleetCapResult {
+  const cap = Math.max(0, Math.floor(max));
+  return { ids: ids.slice(0, cap), total: ids.length, truncated: ids.length > cap };
+}
+
+/** Near-cap predicate: spent >= 85% of cap. A zero cap is never near-cap
+ *  (no allowance to measure against); overspend counts as near-cap. */
+export function isNearCap(
+  spent: bigint | string | number,
+  cap: bigint | string | number,
+  thresholdPercent: number = NEAR_CAP_PERCENT,
+): boolean {
+  let s: bigint;
+  let c: bigint;
+  try {
+    s = BigInt(spent);
+    c = BigInt(cap);
+  } catch {
+    return false;
+  }
+  if (c <= 0n) return false;
+  return s * 100n >= c * BigInt(Math.floor(thresholdPercent));
+}
+
+/** Whole-percent of cap spent, or null when cap is zero/unparseable. */
+export function allowancePercent(
+  spent: bigint | string | number,
+  cap: bigint | string | number,
+): number | null {
+  try {
+    const s = BigInt(spent);
+    const c = BigInt(cap);
+    if (c <= 0n) return null;
+    return Number((s * 100n) / c);
+  } catch {
+    return null;
+  }
+}
+
+export function policyStatus(
+  policy: Pick<PolicyView, "revoked" | "expiryTimestamp">,
+  nowSeconds: number = Math.floor(Date.now() / 1000),
+): PolicyStatus {
+  if (policy.revoked) return "revoked";
+  if (policy.expiryTimestamp <= BigInt(Math.floor(nowSeconds))) return "expired";
+  return "active";
 }

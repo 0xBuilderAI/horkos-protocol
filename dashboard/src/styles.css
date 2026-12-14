@@ -318,3 +318,5 @@ code, .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo
 .receipt-row:hover { background: rgba(255,255,255,0.03); }
 .receipt-sub { color: var(--faint); font-size: 12px; margin-top: 4px; }
 .receipt-side { display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; flex: none; }
+.fleet-row { cursor: pointer; }
+.fleet-row:hover td { background: rgba(255,255,255,0.03); }

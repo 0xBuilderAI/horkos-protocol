@@ -25,7 +25,8 @@ import {
   ZK_PUBLIC_SIGNAL_ORDER,
 } from "./src/lib/verify";
 import { zkProofToVerifyArgs } from "./src/lib/zk";
-import { activityByDay, explorerTxUrl, humanAction, merkleSteps } from "./src/lib/policy";
+import { activityByDay, allowancePercent, capFleetIds, explorerTxUrl, humanAction, isNearCap, mergePolicyIds, merkleSteps, policyStatus } from "./src/lib/policy";
+import { generateGovernanceReport } from "./src/lib/report";
 import { computeAgentScoreLocal } from "./src/lib/score";
 import type { ComplianceReceiptV2, ReceiptExportEntry } from "./src/lib/types";
 
@@ -261,6 +262,24 @@ zkParseThrows("ZK parse rejects proof point >= BN254 prime", () =>
   const steps = merkleSteps(syn);
   check("merkleSteps length matches proof", steps.length === 2);
   check("merkleSteps sides from leafIndex bits", steps[0]!.side === "right" && steps[1]!.side === "left");
+}
+
+// --- Fleet helpers + governance report mirror (Phase 5) ---
+{
+  check("mergePolicyIds dedupe/sort", JSON.stringify(mergePolicyIds(["3", "1", "3", 2n, null, "x"])) === JSON.stringify(["1", "2", "3"]));
+  const cap = capFleetIds(Array.from({ length: 25 }, (_, i) => String(i + 1)));
+  check("capFleetIds truncates at 20", cap.ids.length === 20 && cap.total === 25 && cap.truncated);
+  check("isNearCap boundaries", isNearCap(85n, 100n) && !isNearCap(84n, 100n) && isNearCap(101n, 100n) && !isNearCap(0n, 0n));
+  check("allowancePercent", allowancePercent(50n, 100n) === 50 && allowancePercent(1n, 0n) === null);
+  check("policyStatus derivation", policyStatus({ revoked: true, expiryTimestamp: 1n }) === "revoked" && policyStatus({ revoked: false, expiryTimestamp: 1n }, 2000000000) === "expired" && policyStatus({ revoked: false, expiryTimestamp: 9999999999n }, 1700000000) === "active");
+  const entries = receipts.map((receipt) => ({ receipt, status: "anchored" as const, batchRoot: null, batchIndex: null, leafIndex: 0, proof: [] }));
+  const md = generateGovernanceReport({
+    policyId: "1",
+    policy: { owner: receipts[0]!.owner, agent: receipts[0]!.agent, maxSpendPerTx: 1000000000000000000n, maxSpendPerDay: 1500000000000000000n, expiryTimestamp: 2000000000n, windowStart: 1700000000n, spentInWindow: 0n, revoked: false },
+    owner: receipts[0]!.owner, agent: receipts[0]!.agent,
+    registry: receipts[0]!.registry, receipts: entries, generatedAt: 1700000100,
+  });
+  check("governance report sections", md.includes("Horkos") && md.toLowerCase().includes("receipt") && md.includes(receipts[0]!.executedTxHash));
 }
 
 if (failures > 0) {

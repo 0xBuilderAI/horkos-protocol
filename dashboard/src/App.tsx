@@ -26,9 +26,11 @@ import type { BatchView, PolicyView, ReceiptExport, ReceiptExportEntry } from ".
 import { verifyReceiptLocal, type ReceiptVerification } from "./lib/verify";
 import { verifyZkProofOnchain, type ZkVerificationResult } from "./lib/zk";
 import {
-  activityByDay, chainName, explorerAddressUrl, explorerTxUrl, humanAction,
-  merkleSteps, moduleReadAbi, portfolioReadAbi, type ModuleCard,
+  activityByDay, allowancePercent, capFleetIds, chainName, explorerAddressUrl, explorerTxUrl,
+  humanAction, isNearCap, mergePolicyIds, merkleSteps, moduleReadAbi, policyIdsFromReceipts,
+  policyStatus, portfolioReadAbi, type ModuleCard,
 } from "./lib/policy";
+import { generateGovernanceReport } from "./lib/report";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
@@ -106,6 +108,13 @@ export default function App() {
   const [zkDragging, setZkDragging] = useState(false);
   const [zkResult, setZkResult] = useState<ZkVerificationResult | null>(null);
   const [zkLoading, setZkLoading] = useState(false);
+
+  // Fleet (Phase 5): one health row per found policy ID, from onchain reads only.
+  const [fleetRows, setFleetRows] = useState<
+    { policyId: string; policy: PolicyView | null; spent: bigint | null; remaining: bigint | null; balance: bigint | null }[]
+  >([]);
+  const [fleetLoading, setFleetLoading] = useState(false);
+  const [fleetError, setFleetError] = useState<string | null>(null);
 
   const [lookupAddr, setLookupAddr] = useState("");
   const [lookupIds, setLookupIds] = useState<bigint[] | null>(null);
@@ -355,6 +364,77 @@ export default function App() {
     return () => { cancelled = true; clearInterval(t); };
   }, [client]);
 
+  const fleetIds = useMemo(
+    () =>
+      mergePolicyIds(
+        lookupIds ?? [],
+        policy ? [policyId] : [],
+        policyIdsFromReceipts(receiptExport?.receipts),
+      ),
+    [lookupIds, policy, policyId, receiptExport],
+  );
+  const fleetCap = useMemo(() => capFleetIds(fleetIds), [fleetIds]);
+
+  const loadFleet = useCallback(async () => {
+    setFleetError(null);
+    if (!isAddress(registry)) { setFleetRows([]); return; }
+    const { ids } = capFleetIds(fleetIds);
+    if (ids.length === 0) { setFleetRows([]); return; }
+    setFleetLoading(true);
+    try {
+      const rows = await Promise.all(
+        ids.map(async (idStr) => {
+          const id = BigInt(idStr);
+          const [pp, spent, rem, bal] = await Promise.allSettled([
+            client.readContract({ address: registry, abi: policyRegistryReadAbi, functionName: "getPolicy", args: [id] }),
+            client.readContract({ address: registry, abi: policyRegistryReadAbi, functionName: "spentInCurrentWindow", args: [id] }),
+            client.readContract({ address: registry, abi: policyRegistryReadAbi, functionName: "remainingDailyAllowance", args: [id] }),
+            client.readContract({ address: registry, abi: policyRegistryReadAbi, functionName: "policyBalance", args: [id] }),
+          ]);
+          return {
+            policyId: idStr,
+            policy: pp.status === "fulfilled" ? (pp.value as PolicyView) : null,
+            spent: spent.status === "fulfilled" ? spent.value : null,
+            remaining: rem.status === "fulfilled" ? rem.value : null,
+            balance: bal.status === "fulfilled" ? bal.value : null,
+          };
+        }),
+      );
+      setFleetRows(rows);
+    } catch (err) {
+      setFleetError(`Fleet read failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
+    } finally { setFleetLoading(false); }
+  }, [client, registry, fleetIds]);
+
+  const fleetKey = `${registry}|${fleetCap.ids.join(",")}`;
+  useEffect(() => {
+    if (fleetCap.ids.length > 0 && isAddress(registry)) void loadFleet();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fleetKey]);
+
+  const downloadGovernanceReport = useCallback(() => {
+    if (!policy || !receiptExport || !policyId) return;
+    const markdown = generateGovernanceReport({
+      policyId,
+      policy,
+      owner: policy.owner,
+      agent: policy.agent,
+      registry: registry as Address,
+      ...(isAddress(anchor) ? { anchor: anchor as Address } : {}),
+      receipts: receiptExport.receipts,
+      generatedAt: Math.floor(Date.now() / 1000),
+    });
+    const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `horkos-report-policy-${policyId}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, [policy, receiptExport, policyId, registry, anchor]);
+
   const score = useMemo(
     () => (receiptExport ? computeAgentScoreLocal(receiptExport.receipts) : null),
     [receiptExport],
@@ -582,6 +662,72 @@ export default function App() {
               <dd>{modules == null ? "not readable" : modules.length === 0 ? "none" : modules.map((m) => <span key={m} className="mono">{m}<br /></span>)}</dd>
             </div>
           </dl>
+        )}
+      </section>
+
+      <section aria-label="Fleet">
+        <h2>Fleet</h2>
+        <p className="hint">
+          Every policy found from your lookup, the loaded policy, and the receipts export —
+          each row re-read live from the registry, so health flags come from onchain reads,
+          never from the receipts file. Click a row to load that policy.
+          {fleetCap.total > 0 && ` Found ${fleetCap.total} polic${fleetCap.total === 1 ? "y" : "ies"}.`}
+          {fleetCap.truncated && ` Showing first ${fleetCap.ids.length} (reads capped).`}
+        </p>
+        {fleetError && <p className="error">{fleetError}</p>}
+        {fleetCap.total === 0 && !fleetLoading && (
+          <p className="hint">No fleet policies found yet — look up an owner/agent above, load a policy, or load a receipts export.</p>
+        )}
+        {fleetLoading && <p className="hint">Reading fleet policies…</p>}
+        <div className="row-actions">
+          <button type="button" className="secondary" onClick={() => void loadFleet()} disabled={fleetLoading || fleetCap.ids.length === 0}>
+            Refresh fleet
+          </button>
+          <button type="button" onClick={downloadGovernanceReport} disabled={!policy || !receiptExport}>
+            Download governance report
+          </button>
+        </div>
+        {fleetRows.length > 0 && (
+          <table>
+            <thead>
+              <tr><th>Policy</th><th>Status</th><th>Allowance (spent / cap)</th><th>Balance</th></tr>
+            </thead>
+            <tbody>
+              {fleetRows.map((row) => {
+                const spent = row.spent ?? row.policy?.spentInWindow ?? null;
+                const cap = row.policy?.maxSpendPerDay ?? null;
+                const nearCap = spent != null && cap != null && isNearCap(spent, cap);
+                const pct = spent != null && cap != null ? allowancePercent(spent, cap) : null;
+                const status = row.policy ? policyStatus(row.policy) : null;
+                return (
+                  <tr key={row.policyId} className="fleet-row" onClick={() => void loadPolicy(BigInt(row.policyId))}>
+                    <td>
+                      <button type="button" className="secondary" onClick={(e) => { e.stopPropagation(); void loadPolicy(BigInt(row.policyId)); }}>
+                        Policy #{row.policyId}
+                      </button>
+                    </td>
+                    <td>
+                      {status === "revoked" && <span className="badge bad">revoked</span>}
+                      {status === "expired" && <span className="badge warn">expired</span>}
+                      {status === "active" && <span className="badge ok">active</span>}
+                      {!status && <span className="badge warn">unavailable</span>}
+                    </td>
+                    <td>
+                      {spent != null && cap != null ? (
+                        <>
+                          <span className="mono">{spent.toString()} / {cap.toString()} wei</span>
+                          {pct != null && <span className="hint"> ({pct}%)</span>}
+                          {nearCap && <span className="badge warn"> near cap</span>}
+                        </>
+                      ) : "—"}
+                      {row.remaining != null && <div className="hint">remaining {row.remaining.toString()} wei</div>}
+                    </td>
+                    <td className="mono">{row.balance != null ? `${row.balance.toString()} wei` : "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         )}
       </section>
 
