@@ -93,10 +93,11 @@ export function resolveZkVerifierAddress(explicit?: string | null): Address | nu
 
 /** Map a parsed proof to the verifyProof argument tuple (locked order above). */
 export function zkProofToVerifyArgs(proof: ZkProof) {
+  // Flattened in Solidity-ready G2 order [a0,a1,b01,b00,b11,b10,c0,c1].
   const flatProof: [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint] = [
     BigInt(proof.proof.a[0]), BigInt(proof.proof.a[1]),
-    BigInt(proof.proof.b[0][0]), BigInt(proof.proof.b[0][1]),
-    BigInt(proof.proof.b[1][0]), BigInt(proof.proof.b[1][1]),
+    BigInt(proof.proof.b[0][1]), BigInt(proof.proof.b[0][0]),
+    BigInt(proof.proof.b[1][1]), BigInt(proof.proof.b[1][0]),
     BigInt(proof.proof.c[0]), BigInt(proof.proof.c[1]),
   ];
   return [

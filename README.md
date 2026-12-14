@@ -183,6 +183,30 @@ Design: `docs/superpowers/specs/2026-12-15-horkos-phase3-design.md` · Plan: `do
   on Anvil (see `sdk/examples/phase3-e2e.ts` header), then `npx tsx examples/phase3-e2e.ts`
   → swap executes → receipt anchored → inclusion verified → ERC-8004 submitted.
 
+## Phase 4 — ZK Proof of Compliance (hosted-prover attestation)
+
+Design: `docs/superpowers/specs/2026-12-15-horkos-phase4-design.md` (incl. builder-check rulings D5–D10) · Plan: `docs/superpowers/plans/2026-12-15-horkos-phase4.md`
+
+- **Circuit (private repo only, never pushed here):** Circom/Groth16, variant B Poseidon
+  intent commitment adopted after spike (keccak-in-circuit measured 629k constraints —
+  rejected; Poseidon variant: 6,964 constraints, ~207ms proving, **270,771 gas** verify).
+  Generated verifier + fixture live in `contracts/src/zk/GeneratedGroth16Verifier.sol` /
+  `contracts/test/fixtures/` with DEV-ceremony provenance (production MPC is a mainnet gate).
+- **`PolicyCommitmentRegistry`** — versioned per-`(policyId, asset)` Poseidon commitments
+  with onchain core-policy snapshots at registration; supersede-only recovery.
+- **`ZKComplianceVerifier`** — permissionless proof submission: commitment match,
+  spend-state chaining per asset (prover cannot understate cumulative spend), nullifier
+  replay registry, core `usedNonce` binding (post-execution attestation, D6).
+  Proof encoding: flattened `uint256[8]` in Solidity G2 order `[a0,a1,b01,b00,b11,b10,c0,c1]`.
+- **TS client** (`sdk/src/zk.ts`) — Poseidon commitments (asset-keyed), `computeIntentCommitment`
+  (variant B; binding recomputed from the executed tx), `HttpProverClient` (interface/client,
+  no hosted service yet) + `LocalProverClient` (stdin/stdout local binary — the privacy path, D9).
+- **Dashboard** — ZK Proofs panel: paste proof JSON → onchain `verifyProof` eth_call verdict.
+- Deploy: `contracts/script/DeployPhase3.s.sol`, `DeployPhase4.s.sol` (needs `REGISTRY_ADDRESS`).
+- Tests: `forge test` (58), `sdk` typecheck + `test:zk`, dashboard `test-verify`.
+- **Phase 4 local E2E**: `npx tsx examples/phase4-e2e.ts` (see file header) → transfer executes →
+  local prover proves → state chains twice → replay rejected → `PHASE4 E2E OK`.
+
 ## Layout
 
 | Path | What |
@@ -205,3 +229,10 @@ Design: `docs/superpowers/specs/2026-12-15-horkos-phase3-design.md` · Plan: `do
 | `docs/STRATEGY.md` | Research, moat/IP strategy, Phase 3–4 roadmap |
 | `docs/superpowers/specs/…horkos-phase3-design.md` | Phase 3 design spec (builder-check validated) |
 | `docs/superpowers/plans/…horkos-phase3.md` | Phase 3 implementation plan |
+| `contracts/src/zk/*` | Phase 4: commitment registry, ZK verifier wrapper, generated Groth16 verifier |
+| `contracts/test/ZKCompliance.t.sol` + `ZKIntegration.t.sol` | Phase 4: wrapper tests + real-verifier fixture integration |
+| `contracts/script/DeployPhase3.s.sol` / `DeployPhase4.s.sol` | Phase 3/4 stack deployment |
+| `sdk/src/zk.ts` | Phase 4: Poseidon commitments, prover clients, proof submission |
+| `sdk/examples/phase4-e2e.ts` | Phase 4 acceptance E2E (Anvil + local prover) |
+| `docs/superpowers/specs/…horkos-phase4-design.md` | Phase 4 design spec (builder-check D5–D10) |
+| `docs/superpowers/plans/…horkos-phase4.md` | Phase 4 implementation plan |

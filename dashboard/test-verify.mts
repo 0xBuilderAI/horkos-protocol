@@ -149,7 +149,7 @@ if (zkParsed) {
   check(
     "ZK public-signal order is the locked 9-signal list (D5)",
     JSON.stringify(ZK_PUBLIC_SIGNAL_ORDER) ===
-      JSON.stringify(["policyCommitment", "allowlistRoot", "intentHashStruct", "nullifier", "spendStateBefore", "spendStateAfter", "nowTs", "asset", "nonce"]),
+      JSON.stringify(["policyCommitment", "allowlistRoot", "intentHash", "nullifier", "spendStateBefore", "spendStateAfter", "nowTs", "asset", "nonce"]),
   );
   const signals = assembleZkPublicSignals(zkParsed);
   const expectedSignals = [
@@ -182,7 +182,7 @@ if (zkParsed) {
       vargs[9] === 1765804800n &&
       vargs[10].length === 8 &&
       vargs[10][0] === 1n && vargs[10][1] === 2n &&
-      vargs[10][2] === 3n && vargs[10][3] === 4n && vargs[10][4] === 5n && vargs[10][5] === 6n &&
+      vargs[10][2] === 4n && vargs[10][3] === 3n && vargs[10][4] === 6n && vargs[10][5] === 5n && // G2 pairs reversed
       vargs[10][6] === 7n && vargs[10][7] === 8n,
   );
 }

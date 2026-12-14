@@ -24,7 +24,7 @@
  *                      Poseidon(0) (the leaf of the zero address).
  *
  * PUBLIC SIGNALS (locked order, 9): policyCommitment, allowlistRoot,
- * intentHashStruct, nullifier, spendStateBefore, spendStateAfter, nowTs,
+ * intentHash, nullifier, spendStateBefore, spendStateAfter, nowTs,
  * asset, nonce.
  *
  * FIELD DISCIPLINE: every bigint entering a Poseidon hash, a proof request,
@@ -33,7 +33,9 @@
  */
 import { buildPoseidon } from "circomlibjs";
 import {
+  bytesToBigInt,
   encodeAbiParameters,
+  hexToBytes,
   getAddress,
   isAddress,
   isHex,
@@ -57,7 +59,7 @@ export const BN254_PRIME =
 export const ZK_PUBLIC_SIGNAL_ORDER = [
   "policyCommitment",
   "allowlistRoot",
-  "intentHashStruct",
+  "intentHash",
   "nullifier",
   "spendStateBefore",
   "spendStateAfter",
@@ -256,51 +258,85 @@ export async function computeAllowlistRoot(
 // ---------------------------------------------------------------------------
 
 /**
- * The struct hash bound by the circuit as public signal `intentHashStruct`:
- * keccak256 of the abi.encode (224 bytes, 7 words) of the intent struct
- * fields — policyId, targetContract, functionSelector, calldataHash
- * (= keccak256(calldataPayload), exactly as the registry's EIP-712 message
- * carries it), value, timestamp, nonce. NO INTENT_TYPEHASH and NO domain
- * separator: this is the raw struct encoding, distinct from the full
- * EIP-712 `getIntentHash` digest the agent signs. Do not "fix" this to the
- * EIP-712 digest without changing the circuit to match.
+ * Poseidon intent commitment (circuit variant B, adopted in the spike —
+ * variant A keccak struct-hash measured 629k constraints and was rejected).
+ *
+ * intentCommitment = Poseidon(policyId, target, selector,
+ *   Poseidon(words[8]), value, deadline, nonce)
+ * where words[k] is the k-th 32-byte big-endian chunk of the calldata
+ * zero-padded to 256 bytes, reduced mod the BN254 scalar field exactly as
+ * circuit field-element arithmetic does. `target` is the circuit's target
+ * field: the intent's targetContract for native intents, or the decoded
+ * recipient for ERC-20 transfer/transferFrom intents (see the prover).
+ * This is NOT the registry's EIP-712 intent hash; consumers recompute it
+ * from the executed transaction (calldata + event fields) to bind a proof
+ * to that execution (spec D11).
  */
-export function intentStructHash(intent: Intent): Hex {
-  assertFieldElement(intent.policyId, "intent.policyId");
-  assertFieldElement(intent.value, "intent.value");
-  assertFieldElement(intent.timestamp, "intent.timestamp");
-  assertFieldElement(intent.nonce, "intent.nonce");
-  if (!isAddress(intent.targetContract)) {
-    throw new TypeError(`intent.targetContract must be an address (got ${intent.targetContract})`);
+export interface IntentCommitmentParams {
+  policyId: bigint;
+  target: Address;
+  functionSelector: Hex;
+  calldataPayload: Hex;
+  value: bigint;
+  deadline: bigint;
+  nonce: bigint;
+}
+
+export async function computeIntentCommitment(params: IntentCommitmentParams): Promise<Hex> {
+  assertFieldElement(params.policyId, "intentCommitment.policyId");
+  assertFieldElement(params.value, "intentCommitment.value");
+  assertFieldElement(params.deadline, "intentCommitment.deadline");
+  assertFieldElement(params.nonce, "intentCommitment.nonce");
+  if (!isAddress(params.target)) {
+    throw new TypeError(`intentCommitment.target must be an address (got ${params.target})`);
   }
-  if (!isHex(intent.functionSelector) || intent.functionSelector.length !== 10) {
-    throw new TypeError(`intent.functionSelector must be bytes4 hex (got ${intent.functionSelector})`);
+  if (!isHex(params.functionSelector) || params.functionSelector.length !== 10) {
+    throw new TypeError(`intentCommitment.functionSelector must be bytes4 hex (got ${params.functionSelector})`);
   }
-  if (!isHex(intent.calldataPayload) || (intent.calldataPayload.length - 2) % 2 !== 0) {
-    throw new TypeError("intent.calldataPayload must be even-length 0x hex");
+  if (!isHex(params.calldataPayload) || (params.calldataPayload.length - 2) % 2 !== 0) {
+    throw new TypeError("intentCommitment.calldataPayload must be even-length 0x hex");
   }
-  return keccak256(
-    encodeAbiParameters(
-      [
-        { name: "policyId", type: "uint256" },
-        { name: "targetContract", type: "address" },
-        { name: "functionSelector", type: "bytes4" },
-        { name: "calldataHash", type: "bytes32" },
-        { name: "value", type: "uint256" },
-        { name: "timestamp", type: "uint256" },
-        { name: "nonce", type: "uint256" },
-      ],
-      [
-        intent.policyId,
-        getAddress(intent.targetContract),
-        intent.functionSelector.toLowerCase() as Hex,
-        keccak256(intent.calldataPayload),
-        intent.value,
-        intent.timestamp,
-        intent.nonce,
-      ],
-    ),
+  const bytes = hexToBytes(params.calldataPayload);
+  if (bytes.length > 256) {
+    throw new RangeError(`calldataPayload is ${bytes.length} bytes; ZK v1 supports at most 256 bytes (spec D5)`);
+  }
+  const padded = new Uint8Array(256);
+  padded.set(bytes);
+  const words: bigint[] = [];
+  for (let k = 0; k < 8; k++) {
+    words.push(bytesToBigInt(padded.subarray(k * 32, (k + 1) * 32)) % BN254_PRIME);
+  }
+  const wordsHash = await poseidonHash(words, "intentCalldataWords");
+  const out = await poseidonHash(
+    [
+      params.policyId,
+      BigInt(getAddress(params.target)),
+      BigInt(params.functionSelector),
+      wordsHash,
+      params.value,
+      params.deadline,
+      params.nonce,
+    ],
+    "intentCommitment",
   );
+  return fieldToHex(out, "intentCommitment");
+}
+
+/**
+ * @deprecated Alias with raw-field semantics (target = intent.targetContract,
+ * correct for native intents). For ERC-20 intents the circuit's target field
+ * is the decoded recipient — use computeIntentCommitment with that target.
+ */
+export async function intentStructHash(intent: Intent): Promise<Hex> {
+  return computeIntentCommitment({
+    policyId: intent.policyId,
+    target: intent.targetContract,
+    functionSelector: intent.functionSelector,
+    calldataPayload: intent.calldataPayload,
+    value: intent.value,
+    deadline: intent.timestamp,
+    nonce: intent.nonce,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -435,8 +471,10 @@ export function serializeProofRequest(req: ProofRequest): Record<string, unknown
   if (!Number.isInteger(req.allowlistPath.index) || req.allowlistPath.index < 0) {
     throw new RangeError(`allowlistPath.index must be a non-negative integer (got ${req.allowlistPath.index})`);
   }
-  // intentStructHash doubles as the intent field validator.
-  intentStructHash(req.intent);
+  assertFieldElement(req.intent.policyId, "intent.policyId");
+  assertFieldElement(req.intent.value, "intent.value");
+  assertFieldElement(req.intent.timestamp, "intent.timestamp");
+  assertFieldElement(req.intent.nonce, "intent.nonce");
   return {
     policy: {
       capPerTx: f(req.policy.capPerTx, "policy.capPerTx"),
@@ -710,10 +748,12 @@ function resolveProofCall(
   const nonce = assertFieldElement(params.nonce, "nonce");
   const assetField = addressField(params.asset, "asset");
   const proof = parseGroth16Proof(params.proof);
+  // Flattened in Solidity-ready G2 order [a0,a1,b01,b00,b11,b10,c0,c1]:
+  // snarkjs pi_b pairs are reversed for the EVM verifier (exportSolidityCalldata).
   const flatProof: [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint] = [
     BigInt(proof.a[0]), BigInt(proof.a[1]),
-    BigInt(proof.b[0][0]), BigInt(proof.b[0][1]),
-    BigInt(proof.b[1][0]), BigInt(proof.b[1][1]),
+    BigInt(proof.b[0][1]), BigInt(proof.b[0][0]),
+    BigInt(proof.b[1][1]), BigInt(proof.b[1][0]),
     BigInt(proof.c[0]), BigInt(proof.c[1]),
   ];
 

@@ -390,6 +390,16 @@ export const commitmentRegistryAbi = policyCommitmentRegistryAbi;
  */
 export const zkComplianceVerifierAbi = [
   {
+    type: "function",
+    name: "currentSpendState",
+    stateMutability: "view",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "asset", type: "address" },
+    ],
+    outputs: [{ name: "", type: "bytes32" }],
+  },
+  {
     type: "constructor",
     inputs: [
       { name: "registry", type: "address" },

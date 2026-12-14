@@ -9,6 +9,7 @@
  * proofs are fabricated — prover outputs here are inert fixtures.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { buildPoseidon } from "circomlibjs";
 import { encodeAbiParameters, keccak256, type Address, type Hex } from "viem";
 import type { Intent } from "../src/agent-sdk";
@@ -20,6 +21,7 @@ import {
   computePolicyCommitment,
   computeSpendState,
   HttpProverClient,
+  computeIntentCommitment,
   intentStructHash,
   LocalProverClient,
   ProverUnavailableError,
@@ -52,7 +54,7 @@ const NATIVE: Address = "0x0000000000000000000000000000000000000000";
 
 // --- Signal order (locked, 9 signals) ---------------------------------------
 assert.deepEqual([...ZK_PUBLIC_SIGNAL_ORDER], [
-  "policyCommitment", "allowlistRoot", "intentHashStruct", "nullifier",
+  "policyCommitment", "allowlistRoot", "intentHash", "nullifier",
   "spendStateBefore", "spendStateAfter", "nowTs", "asset", "nonce",
 ]);
 console.log("signal order OK — 9 locked signals");
@@ -161,38 +163,56 @@ const intent: Intent = {
   nonce: 42n,
 };
 {
-  // Independent recomputation: abi.encode of the 7 struct fields (the raw
-  // calldata enters through its keccak256, as in the registry EIP-712
-  // message) — no INTENT_TYPEHASH, no domain separator.
-  const expected = keccak256(
-    encodeAbiParameters(
-      [
-        { name: "policyId", type: "uint256" },
-        { name: "targetContract", type: "address" },
-        { name: "functionSelector", type: "bytes4" },
-        { name: "calldataHash", type: "bytes32" },
-        { name: "value", type: "uint256" },
-        { name: "timestamp", type: "uint256" },
-        { name: "nonce", type: "uint256" },
-      ],
-      [
-        intent.policyId, intent.targetContract, intent.functionSelector,
-        keccak256(intent.calldataPayload), intent.value, intent.timestamp, intent.nonce,
-      ],
-    ),
+  const fixture = JSON.parse(
+    readFileSync(new URL("../../contracts/test/fixtures/zk-test-vector.json", import.meta.url), "utf8"),
   );
-  assert.equal(intentStructHash(intent), expected);
-  // It is NOT the full EIP-712 digest (domain separator excluded by design).
-  assert.notEqual(intentStructHash(intent), hashIntent(intent, 31337, intent.targetContract));
-  // Calldata-sensitive: a different payload changes the struct hash.
+  const sigHex = (decimal: string): Hex => ("0x" + BigInt(decimal).toString(16).padStart(64, "0")) as Hex;
+  const fxAsset: Address = "0x1111111111111111111111111111111111111111";
+  const fxTarget: Address = "0x2222222222222222222222222222222222222222";
+  // Variant B Poseidon intent commitment must reproduce spike signal 2 exactly.
+  assert.equal(
+    await computeIntentCommitment({
+      policyId: 1n, target: fxTarget, functionSelector: "0xa9059cbb",
+      calldataPayload: ("0x" + fixture.calldata) as Hex, value: 0n, deadline: 1700003600n, nonce: 7n,
+    }),
+    sigHex(fixture.publicSignals[2]),
+    "intent commitment must match spike fixture signal 2",
+  );
+  // D5 commitment formulas pinned to spike fixture signals 0/3/4/5.
+  assert.equal(
+    await computePolicyCommitment({ capPerTx: 100000000n, capPerDay: 150000000n, expiry: 1702592000n, asset: fxAsset, saltPolicy: 12345n }),
+    sigHex(fixture.publicSignals[0]),
+  );
+  assert.equal(
+    await computeSpendState({ policyId: 1n, asset: fxAsset, windowStart: 1699996400n, spent: 0n, saltState: 6789n }),
+    sigHex(fixture.publicSignals[4]),
+  );
+  assert.equal(
+    await computeSpendState({ policyId: 1n, asset: fxAsset, windowStart: 1699996400n, spent: 60000000n, saltState: 6789n }),
+    sigHex(fixture.publicSignals[5]),
+  );
+  assert.equal(
+    await computeNullifier({ policyId: 1n, nonce: 7n, nullifierSalt: 424242n }),
+    sigHex(fixture.publicSignals[3]),
+  );
+  // Calldata sensitivity + 256-byte v1 limit + field range.
   assert.notEqual(
-    intentStructHash({ ...intent, calldataPayload: "0xa9059cbb" }),
-    expected,
+    await computeIntentCommitment({
+      policyId: 1n, target: fxTarget, functionSelector: "0xa9059cbb",
+      calldataPayload: ("0x" + fixture.calldata) as Hex, value: 0n, deadline: 1700003600n, nonce: 8n,
+    }),
+    sigHex(fixture.publicSignals[2]),
   );
-  // Field elements that cannot enter the circuit are rejected up front.
-  assert.throws(() => intentStructHash({ ...intent, nonce: PRIME }), RangeError);
+  await assert.rejects(
+    () => computeIntentCommitment({ policyId: 1n, target: fxTarget, functionSelector: "0xa9059cbb", calldataPayload: ("0x" + "00".repeat(257)) as Hex, value: 0n, deadline: 1n, nonce: 1n }),
+    RangeError,
+  );
+  await assert.rejects(
+    () => computeIntentCommitment({ policyId: 1n, target: fxTarget, functionSelector: "0xa9059cbb", calldataPayload: "0x", value: 0n, deadline: 1n, nonce: PRIME }),
+    RangeError,
+  );
 }
-console.log("intent struct hash OK — 7-field viem recomputation, no domain separator");
+console.log("intent commitment OK — Poseidon variant B matches spike fixture signals");
 
 // --- Shared fixtures for prover/submit tests --------------------------------
 const proof: Groth16Proof = {
@@ -307,7 +327,7 @@ console.log("local prover OK — stdin/stdout spawn, missing binary raises Prove
 const expectedSubmitArgs = [
   7n, ASSET, 42n,
   toHex(11n), toHex(22n), toHex(33n), toHex(44n), toHex(55n), toHex(66n), BigInt(NOW_TS),
-  [101n, 202n, 303n, 404n, 505n, 606n, 707n, 808n], // flattened proof (wrapper encoding)
+  [101n, 202n, 404n, 303n, 606n, 505n, 707n, 808n], // flattened proof, Solidity G2 order (pairs reversed)
 ];
 {
   let written: {

@@ -255,7 +255,7 @@ export function parseZkProofJsonText(text: string): ZkProof {
 export const ZK_PUBLIC_SIGNAL_ORDER = [
   "policyCommitment",
   "allowlistRoot",
-  "intentHashStruct",
+  "intentHash",
   "nullifier",
   "spendStateBefore",
   "spendStateAfter",
