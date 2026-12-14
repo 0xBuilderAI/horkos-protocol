@@ -13,7 +13,7 @@ const SelectTrigger = React.forwardRef<
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
-      "flex h-10 w-full items-center justify-between gap-2 rounded-[10px] border border-white/10 bg-black/25 px-3 text-sm text-paper shadow-inner transition-colors placeholder:text-faint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50 [&>span]:truncate",
+      "flex h-10 w-full items-center justify-between gap-2 rounded-[10px] border border-white/10 bg-black/30 px-3 text-sm text-paper shadow-inner backdrop-blur-sm transition-colors hover:border-white/20 placeholder:text-mist/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50 [&>span]:truncate",
       className,
     )}
     {...props}
@@ -35,7 +35,7 @@ const SelectContent = React.forwardRef<
       ref={ref}
       position={position}
       className={cn(
-        "relative z-50 max-h-72 min-w-[10rem] overflow-auto rounded-xl border border-[#e4dfd2] bg-white p-1 shadow-2xl",
+        "relative z-50 max-h-72 min-w-[10rem] overflow-auto rounded-xl border border-white/10 bg-[#12141a] p-1 text-paper shadow-2xl shadow-black/40",
         className,
       )}
       {...props}
@@ -62,7 +62,7 @@ const SelectItem = React.forwardRef<
   >
     <span className="absolute right-2 flex size-4 items-center justify-center">
       <SelectPrimitive.ItemIndicator>
-        <Check className="size-4 text-mint" />
+        <Check className="size-4 text-[#6ee7b7]" />
       </SelectPrimitive.ItemIndicator>
     </span>
     <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>

@@ -4,15 +4,18 @@ import * as React from "react";
 import { cn } from "../../lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[10px] text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[10px] text-sm font-semibold transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground shadow-sm hover:brightness-110",
-        secondary: "bg-white/5 text-paper border border-white/15 hover:border-aqua/60 hover:text-aqua",
-        outline: "border border-white/15 bg-transparent text-paper hover:bg-white/5",
+        /* azure gradient primary (tokens: primary #2f9df6) */
+        default: "bg-gradient-to-b from-[#2f9df6] to-[#0092f6] text-white shadow-sm hover:brightness-110 active:brightness-95",
+        /* dark glass secondary */
+        secondary: "border border-white/12 bg-white/5 text-paper shadow-sm backdrop-blur-md hover:border-primary/60 hover:bg-white/10",
+        outline: "border border-white/15 bg-transparent text-paper hover:border-white/25 hover:bg-white/5",
         ghost: "text-mist hover:bg-white/5 hover:text-paper",
-        destructive: "bg-destructive text-destructive-foreground hover:brightness-110",
+        /* coral tint destructive (reads on dark) */
+        destructive: "border border-coral/40 bg-coral/15 text-[#ffb8ab] shadow-sm hover:bg-coral/25 hover:brightness-110",
       },
       size: {
         default: "h-10 px-4 py-2",
