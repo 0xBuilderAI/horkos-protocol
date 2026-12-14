@@ -381,7 +381,7 @@ export class AnchorScheduler {
           if (
             decoded.eventName === "BatchAnchored" &&
             getAddress(log.address) === this.anchorAddress &&
-            getAddress((decoded.args as { root: Hex }).root) === root
+            ((decoded.args as { root: Hex }).root.toLowerCase() === root.toLowerCase())
           ) {
             batchIndex = Number((decoded.args as { batchIndex: bigint }).batchIndex);
           }

@@ -163,6 +163,26 @@ anchored compliance receipts + reputation history no single vendor controls.
 Phase 3 (next): Noir ZK Proof of Compliance over policy commitments (see STRATEGY.md §4);
 the proprietary prover + scoring service is the intended business, contracts stay open-core MIT.
 
+## Phase 3 — settlement-layer proof for general EVM intents
+
+Design: `docs/superpowers/specs/2026-12-15-horkos-phase3-design.md` · Plan: `docs/superpowers/plans/2026-12-15-horkos-phase3.md`
+
+- **Automatic receipt pipeline** (`sdk/src/pipeline.ts`) — indexer watches `IntentExecuted`
+  events → journal (pending/anchoring/anchored/orphaned, crash-safe reconciliation) →
+  Merkle scheduler anchors batches on `ComplianceAnchor` → exporter writes
+  `receipts-export.json` with per-receipt inclusion proofs. Daemon: `cd sdk && npm run pipeline`.
+- **`SwapGuardModule`** (`contracts/src/modules/SwapGuardModule.sol`) — per-router
+  exact-in swap caps (amount-in per tx/day, output allowlist, recipient locked to the
+  policy owner); proven against an allowance-enforcing mock router incl. the approve recipe.
+- **Dashboard** (`dashboard/`) — public agent-account page: policy, receipts with
+  client-side inclusion verification, batches, compliance score. `cd dashboard && npm install && npm run build`.
+- **ERC-8004 interop** (`sdk/src/erc8004.ts`) — anchored batches submittable as agent
+  validation evidence.
+- Tests: `forge test` (38), `sdk` typecheck + `test:receipts` + `test:pipeline`, dashboard `test-verify`.
+- **Phase 3 local E2E** (acceptance): deploy registry/anchor/tokens/router/guard/mock-validation
+  on Anvil (see `sdk/examples/phase3-e2e.ts` header), then `npx tsx examples/phase3-e2e.ts`
+  → swap executes → receipt anchored → inclusion verified → ERC-8004 submitted.
+
 ## Layout
 
 | Path | What |
@@ -178,4 +198,10 @@ the proprietary prover + scoring service is the intended business, contracts sta
 | `sdk/src/receipts.ts` | Phase 2: receipts, Merkle anchoring, agent scoring |
 | `sdk/src/abi.ts` | Minimal ABIs (keep in sync with Solidity) |
 | `sdk/examples/demo.ts` | End-to-end sign → verify demo |
+| `sdk/src/pipeline.ts` | Phase 3: indexer → journal → scheduler → exporter |
+| `sdk/src/erc8004.ts` | Phase 3: ERC-8004 validation evidence submission |
+| `sdk/examples/phase3-e2e.ts` | Phase 3 acceptance E2E (Anvil) |
+| `dashboard/` | Phase 3: public agent-account dashboard (Vite/React) |
 | `docs/STRATEGY.md` | Research, moat/IP strategy, Phase 3–4 roadmap |
+| `docs/superpowers/specs/…horkos-phase3-design.md` | Phase 3 design spec (builder-check validated) |
+| `docs/superpowers/plans/…horkos-phase3.md` | Phase 3 implementation plan |

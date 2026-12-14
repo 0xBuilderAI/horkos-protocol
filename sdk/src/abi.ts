@@ -224,6 +224,71 @@ export const policyRegistryAbi = [
       { name: "module", type: "address" },
     ],
   },
+  {
+    type: "function",
+    name: "createPolicy",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "agent", type: "address" },
+      { name: "maxSpendPerTx", type: "uint256" },
+      { name: "maxSpendPerDay", type: "uint256" },
+      { name: "allowedTargets", type: "address[]" },
+      { name: "expiryTimestamp", type: "uint256" },
+    ],
+    outputs: [{ name: "policyId", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "deposit",
+    stateMutability: "payable",
+    inputs: [{ name: "policyId", type: "uint256" }],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "setSelectorRestrictionsEnabled",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "target", type: "address" },
+      { name: "enabled", type: "bool" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "setSelectorAllowed",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "target", type: "address" },
+      { name: "selector", type: "bytes4" },
+      { name: "allowed", type: "bool" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "addPolicyModule",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "module", type: "address" },
+    ],
+    outputs: [],
+  },
+  {
+    type: "event",
+    name: "PolicyCreated",
+    inputs: [
+      { name: "policyId", type: "uint256", indexed: true },
+      { name: "owner", type: "address", indexed: true },
+      { name: "agent", type: "address", indexed: true },
+      { name: "maxSpendPerTx", type: "uint256", indexed: false },
+      { name: "maxSpendPerDay", type: "uint256", indexed: false },
+      { name: "expiryTimestamp", type: "uint256", indexed: false },
+    ],
+  },
 ] as const;
 
 export const complianceAnchorAbi = [

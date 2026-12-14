@@ -10,3 +10,4 @@ contracts/broadcast/
 .DS_Store
 *.log
 coverage/
+.claude/
