@@ -117,6 +117,8 @@ export default function App() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [tokenFilter, setTokenFilter] = useState("");
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const [view, setView] = useState<"overview" | "receipts" | "batches" | "zk" | "how">("overview");
+  const [showSettings, setShowSettings] = useState(false);
 
   const client = useMemo(
     () => createPublicClient({ chain: baseSepolia, transport: http(rpc || undefined) }),
@@ -393,12 +395,11 @@ export default function App() {
           </span>
         </a>
         <nav className="side-nav">
-          <a href="#overview">Overview</a>
-          <a href="#policy">Policy</a>
-          <a href="#receipts">Receipts</a>
-          <a href="#batches">Batches</a>
-          <a href="#verify-zk">Verify ZK</a>
-          <a href="#how">How it works</a>
+          {([["overview", "Overview"], ["receipts", "Receipts"], ["batches", "Batches"], ["zk", "Verify ZK"], ["how", "How it works"]] as const).map(([v, label]) => (
+            <button key={v} type="button" className={view === v ? "side-link active" : "side-link"} onClick={() => { setView(v); window.scrollTo({ top: 0 }); }}>
+              {label}
+            </button>
+          ))}
         </nav>
         <div className="side-status">
           <span className={`dot${netStatus?.ok ? "" : " down"}`} />
@@ -408,9 +409,15 @@ export default function App() {
       <main className="shell content">
       <header className="topbar">
         <span className="topbar-title">Public agent account</span>
-        <span className="topbar-net mono">{netStatus?.ok ? `${chainName(netStatus.chainId)} · block ${netStatus.block.toString()}` : "—"}</span>
+        <span className="topbar-right">
+          <span className="topbar-net mono">{netStatus?.ok ? `${chainName(netStatus.chainId)} · block ${netStatus.block.toString()}` : "—"}</span>
+          <button type="button" className="secondary" onClick={() => setShowSettings((v) => !v)}>
+            {showSettings ? "Hide settings" : "Network settings"}
+          </button>
+        </span>
       </header>
 
+      {view === "overview" && (<>
       <section className="hero" id="top">
         <div>
           <p className="hero-kicker">The verifiable intent layer for AI agents</p>
@@ -439,8 +446,9 @@ export default function App() {
           <p className="proof-caption">Example proof. Real proofs are checked against the live verifier below — replays and understated spend cannot pass.</p>
         </div>
       </section>
+      </>)}
 
-      <section aria-label="Connection inputs" id="console">
+      <section aria-label="Connection inputs" id="console" className={showSettings ? "" : "settings-closed"}>
         <div className="inputs">
           <label>
             PolicyRegistry address
@@ -479,6 +487,15 @@ export default function App() {
             Load receipts from URL
           </button>
         </div>
+        <p className="hint">
+          Query params (?registry=&amp;anchor=&amp;policyId=&amp;rpc=&amp;receipts=&amp;zkVerifier=) and VITE_* env vars
+          provide the same defaults. RPC reads are view calls only.
+        </p>
+      </section>
+
+      {view === "overview" && (<>
+      <section aria-label="Overview" id="overview">
+        <h2>Overview</h2>
         <div className="lookup-row">
           <label>
             Find policies by owner or agent address
@@ -502,14 +519,7 @@ export default function App() {
             </div>
           )
         )}
-        <p className="hint">
-          Query params (?registry=&amp;anchor=&amp;policyId=&amp;rpc=&amp;receipts=&amp;zkVerifier=) and VITE_* env vars
-          provide the same defaults. RPC reads are view calls only.
-        </p>
-      </section>
 
-      <section aria-label="Overview" id="overview">
-        <h2>Overview</h2>
         {policyLoading && !policy && (
           <>
             <div className="skeleton" />
@@ -624,6 +634,8 @@ export default function App() {
         )}
       </section>
 
+      </>)}
+      {view === "receipts" && (<>
       <section aria-label="Receipts" id="receipts">
         <h2>Receipts</h2>
         <p className="hint">
@@ -703,63 +715,37 @@ export default function App() {
               </label>
             </div>
             <p className="hint">{filteredReceipts.length} of {receiptExport.receipts.length} receipt(s) shown</p>
-            <table>
-              <thead>
-                <tr>
-                  <th>#</th><th>Receipt</th><th>Batch</th><th>Status</th><th>Valid</th><th>Inclusion</th>
-                </tr>
-              </thead>
-              <tbody>
+            {filteredReceipts.length === 0 ? (
+              <p className="hint">No receipts match these filters.</p>
+            ) : (
+              <div className="receipt-list">
                 {filteredReceipts.map(({ entry, index: i }) => {
                   const r = entry.receipt;
                   const v = verifications[i];
-                  const hasToken = r.tokenIn !== ZERO_ADDRESS || r.tokenAmount !== "0" || r.tokenOut !== ZERO_ADDRESS;
                   return (
-                    <tr key={`${r.executedTxHash}-${r.nonce}-${i}`}>
-                      <td>{i}</td>
-                      <td>
+                    <div className="receipt-row" key={`${r.executedTxHash}-${r.nonce}-${i}`} onClick={() => setSelectedIdx(i)}>
+                      <div className="receipt-main">
                         <div className="human-action">{humanAction(r)}</div>
-                        <div>policy <span className="mono">{r.policyId}</span> · nonce <span className="mono">{r.nonce}</span></div>
-                        <div>target <span className="mono">{short(r.targetContract)}</span> · selector <span className="mono">{r.functionSelector}</span></div>
-                        <div>value <span className="mono">{r.valueWei}</span> wei · tx <span className="mono">{short(r.executedTxHash)}</span></div>
-                        {hasToken && (
-                          <div>token <span className="mono">{short(r.tokenIn)}</span> amount <span className="mono">{r.tokenAmount}</span> → <span className="mono">{short(r.tokenOut)}</span></div>
-                        )}
-                        <div className="hint">block {r.blockNumber} · chain {r.chainId} · {fmtTs(r.timestamp)}</div>
-                      </td>
-                      <td>
-                        {entry.batchIndex != null ? `#${entry.batchIndex}` : "—"}
-                        <div className="mono">{short(entry.batchRoot)}</div>
-                        <div className="hint">leaf {entry.leafIndex ?? "—"} · proof {entry.proof?.length ?? 0}</div>
-                      </td>
-                      <td><span className={`badge ${entry.status === "anchored" ? "ok" : entry.status === "orphaned" ? "bad" : "warn"}`}>{entry.status}</span></td>
-                      <td>{r.valid ? <span className="badge ok">valid</span> : <span className="badge bad">invalid</span>}</td>
-                      <td>
-                        <button type="button" className="secondary" onClick={() => setSelectedIdx(i)}>Details</button>{" "}
-                        <button type="button" className="secondary" onClick={() => verifyEntry(i, entry)}>
-                          Verify inclusion
-                        </button>
-                        {v && (
-                          <div style={{ marginTop: 6 }}>
-                            {v.ok ? (
-                              <span className="badge ok">✓ verified locally</span>
-                            ) : (
-                              <span className="badge bad">✗ failed</span>
-                            )}
-                            {v.leaf && <div className="mono">leaf {short(v.leaf)}</div>}
-                            {!v.ok && <div className="hint">{v.reason}</div>}
-                          </div>
-                        )}
-                      </td>
-                    </tr>
+                        <div className="receipt-sub mono">
+                          {short(r.executedTxHash)} · nonce {r.nonce} · policy {r.policyId} · {short(r.targetContract)}
+                        </div>
+                      </div>
+                      <div className="receipt-side">
+                        <span className={`badge ${entry.status === "anchored" ? "ok" : entry.status === "orphaned" ? "bad" : "warn"}`}>{entry.status}</span>
+                        {r.valid ? <span className="badge ok">valid</span> : <span className="badge bad">invalid</span>}
+                        {v && (v.ok ? <span className="badge ok">✓ verified</span> : <span className="badge bad">✗ failed</span>)}
+                      </div>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+            )}
           </>
         )}
       </section>
 
+      </>)}
+      {view === "zk" && (<>
       <section aria-label="ZK Proofs" id="verify-zk">
         <h2>ZK Proofs</h2>
         <p className="hint">
@@ -851,6 +837,8 @@ export default function App() {
         )}
       </section>
 
+      </>)}
+      {view === "batches" && (<>
       <section aria-label="Batches" id="batches">
         <h2>Batches</h2>
         <p className="hint">
@@ -881,6 +869,8 @@ export default function App() {
         )}
       </section>
 
+      </>)}
+      {view === "how" && (<>
       <section aria-label="How Horkos works" id="how">
         <h2>The Oath</h2>
         <p className="hint">Three laws govern every agent on Horkos — none of them can be quietly rewritten.</p>
@@ -903,6 +893,7 @@ export default function App() {
         </div>
       </section>
 
+      </>)}
       <footer className="site-footer">
         <div className="foot-word">horkos</div>
         <p className="hint">
