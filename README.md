@@ -1,1 +1,158 @@
-# warden-protocol
+# Horkos Protocol — Verifiable Agent Intent Protocol (Phase 1 MVP)
+
+Decentralized middleware letting an AI agent execute on-chain calls against an
+**immutable, user-defined policy** — the agent holds only a scoped session key
+and never the owner's master key or funds. Target: Base Sepolia (chain 84532).
+
+```
+sdk/src/agent-sdk.ts   signs an EIP-712 Intent with the session key (no raw tx)
+        │  SignedIntent JSON
+        ▼
+sdk/src/verifier.ts    permissionless: recovers signer, reads policy on-chain,
+        │              re-checks all rules, simulates validateIntent,
+        │              emits ProofOfCompliance (noop-mvp; ZK ProofProvider seam)
+        ▼  (relayer)
+contracts/src/PolicyRegistry.sol   source of truth: re-validates EVERYTHING
+                                   atomically, charges the 24h window, burns
+                                   the nonce, then calls the target.
+contracts/src/interfaces/IPolicyModule.sol   ERC-7579-style veto-only hooks
+```
+
+## Security invariants (Phase 1)
+
+- **No admin, no proxy, no pause, no backdoor.** The registry contract has no
+  owner. Limits are immutable after creation; changing them = revoke + create
+  (auditable, owner-signed). Policies are revocable one-way by their owner.
+- **Segregated funds.** Each policy has its own balance in the registry,
+  funded only by its owner (`deposit`), withdrawable only by its owner.
+- **Checks–Effects–Interactions + non-reentrant.** Nonce burned and daily
+  window charged *before* the external call; a failing target reverts the
+  whole tx (nonce not burned, retry possible with new calldata).
+- **Replay-proof.** EIP-712 domain binds chain + registry; the struct hash
+  binds `policyId`; nonces are single-use per policy; signatures are
+  malleability-checked (`s ≤ n/2`, `v ∈ {27,28}`).
+- **`approve`-class selectors blocked by default** (value=0 loophole that
+  bypasses spend limits), unless the owner enables a per-target selector
+  allowlist — an explicit, event-logged opt-in.
+- **Decimals-safe.** All limits/values are smallest-unit integers (wei).
+  SDK `toSmallestUnit("1.5", 6)` converts human strings exactly and rejects
+  JS floats and over-precise fractions instead of truncating.
+- **Modules can only veto.** `IPolicyModule` hooks run before execution and
+  can reject; they can never loosen core rules, and only a policy's own
+  owner can attach one (max 8/policy, bounded gas).
+
+Known Phase-1 limits (documented, not hidden): execution moves native ETH
+value; ERC-20 amount decoding is a Phase-2 PolicyModule. The 24h limit is a
+window anchored at first spend (reset 24h later), not a sliding checkpoint
+queue. Formal audit required before any mainnet value.
+
+## 0. Pseudonymous git identity (repo-local only)
+
+```bash
+cd horkos-protocol
+git init
+git config user.name "0xBuilderAI"                      # local, not --global
+git config user.email "horkosprotocol@proton.me"     # burner; edit README before pushing
+```
+
+## 1. Initialize (what was actually run / equivalents)
+
+Foundry was installed via Homebrew (`brew install foundry`, v1.10.1) — the
+`curl | bash` installer from foundry.paradigm.xyz is an alternative if you
+prefer `foundryup`. The layout below matches `forge init` output, created
+manually so every file is reviewable here:
+
+```bash
+mkdir -p horkos-protocol/contracts horkos-protocol/sdk && cd horkos-protocol
+# contracts/ : foundry.toml, src/, test/, script/   (this repo)
+# sdk/       : package.json, tsconfig.json, src/, examples/
+# contracts/lib/forge-std contains a *vendored minimal shim* (only the
+# cheatcodes/assertions these tests use) so the repo builds with zero
+# external Solidity deps. Before audit/mainnet, replace it with the real,
+# pinned library:  rm -rf contracts/lib/forge-std && cd contracts && forge install foundry-rs/forge-std@v1.9.5
+cd ../sdk && npm install                             # viem + typescript + tsx
+```
+
+## 2. Test contracts
+
+```bash
+cd contracts
+forge build
+forge test -vvv
+# Required coverage: expired policy rejected, daily limit rejected,
+# unapproved target rejected — plus happy-path execution, replay,
+# wrong signer, per-tx limit, approve-selector block/opt-in, module veto,
+# and 24h window reset. (test/PolicyRegistry.t.sol)
+```
+
+## 3. Deploy to Base Sepolia
+
+```bash
+# Get testnet ETH from the Base Sepolia faucet first.
+cd contracts
+cp ../sdk/.env.example .env   # set PRIVATE_KEY (deployer only, retains NO rights), ETHERSCAN_API_KEY
+set -a; source .env; set +a
+
+forge script script/Deploy.s.sol:Deploy \
+  --rpc-url https://sepolia.base.org \
+  --broadcast --verify -vvvv
+# -> prints PolicyRegistry address; verify at https://sepolia.basescan.org/address/<addr>
+```
+
+Create + fund a policy (owner key, via cast or a small script):
+
+```bash
+AGENT=0xYourSessionKeyAddress \
+OWNER_KEY=0xYourOwnerKey \
+REGISTRY=0xDeployedRegistry \
+TARGET=0xAllowlistedTarget \
+cast send $REGISTRY "createPolicy(address,uint256,uint256,address[],uint256)" \
+  $AGENT 100000000000000000 150000000000000000 "[$TARGET]" \
+  $(($(date +%s) + 2592000)) --private-key $OWNER_KEY --rpc-url https://sepolia.base.org
+
+cast send $REGISTRY "deposit(uint256)" 1 --value 1ether \
+  --private-key $OWNER_KEY --rpc-url https://sepolia.base.org
+# policyId returned in the PolicyCreated event (first policy = 1).
+```
+
+## 4. Run the SDK demo (sign + verify, no funds move)
+
+```bash
+cd sdk && cp .env.example .env   # fill session key (agent == policy agent),
+                                  # registry, policyId, allowlisted target
+npm install && npm run typecheck && npm run demo
+```
+
+Expected: a `SignedIntent`, then `ProofOfCompliance { valid: true, proof: { type: "noop-mvp", ... } }`.
+To execute for real, a relayer with testnet ETH calls
+`verifyAndExecuteIntent(intent, signature)` — anyone may relay; the agent's
+signature, not the relayer, authorizes the spend.
+
+## 5. Local end-to-end test (Anvil — proves TS ↔ Solidity EIP-712 agree)
+
+```bash
+anvil   # in another terminal; account #0 = owner/relayer, #1 = agent session key (TEST KEYS ONLY)
+cd contracts
+PRIVATE_KEY=0x<anvil-account-0-private-key-printed-at-anvil-startup> \
+  forge script script/Deploy.s.sol:Deploy --rpc-url http://127.0.0.1:8545 --broadcast
+# createPolicy(agent=0x7099...79C8, limits…, [target], expiry) + deposit(1) via cast (see §3 commands)
+cd ../sdk
+HORKOS_REGISTRY_ADDRESS=0x<deployed> HORKOS_TARGET_CONTRACT=0x<target> \
+AGENT_SESSION_PRIVATE_KEY=0x<anvil-account-1-private-key-printed-at-anvil-startup> \
+RELAYER_PRIVATE_KEY=0x<anvil-account-0-private-key-printed-at-anvil-startup> \
+  npx tsx examples/local-e2e.ts
+# -> "valid: true", all 15 checks pass, target balance +0.1 ETH, "E2E OK"
+```
+
+## Layout
+
+| Path | What |
+|---|---|
+| `contracts/src/PolicyRegistry.sol` | Core registry, EIP-712 validation, execution |
+| `contracts/src/interfaces/IPolicyModule.sol` | Pluggable veto-only policy modules |
+| `contracts/test/PolicyRegistry.t.sol` | Foundry tests (3 required + threat-model cases) |
+| `contracts/script/Deploy.s.sol` | Base Sepolia deployment |
+| `sdk/src/agent-sdk.ts` | `createSignedIntent`, `toSmallestUnit`, EIP-712 types |
+| `sdk/src/verifier.ts` | `HorkosVerifier.verify()` → `ProofOfCompliance`, `ProofProvider` seam |
+| `sdk/src/abi.ts` | Minimal PolicyRegistry ABI (keep in sync with Solidity) |
+| `sdk/examples/demo.ts` | End-to-end sign → verify demo |

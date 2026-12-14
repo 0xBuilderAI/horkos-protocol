@@ -1,0 +1,25 @@
+{
+  "name": "horkos-sdk",
+  "version": "0.1.0",
+  "description": "Horkos Protocol — Phase 1 agent SDK + offchain verifier (Viem, Base Sepolia)",
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./agent-sdk": "./src/agent-sdk.ts",
+    "./verifier": "./src/verifier.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "demo": "tsx examples/demo.ts",
+    "build": "tsc"
+  },
+  "dependencies": {
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.16.0",
+    "typescript": "^5.5.0"
+  }
+}

@@ -1,0 +1,212 @@
+/**
+ * Minimal ABI for PolicyRegistry — only what the SDK/verifier call.
+ * Keep in sync with contracts/src/PolicyRegistry.sol.
+ * The Intent tuple field ORDER and NAMES must match the contract struct,
+ * otherwise the EIP-712 hash silently diverges.
+ */
+export const intentComponents = [
+  { name: "policyId", type: "uint256" },
+  { name: "targetContract", type: "address" },
+  { name: "functionSelector", type: "bytes4" },
+  { name: "calldataPayload", type: "bytes" },
+  { name: "value", type: "uint256" },
+  { name: "timestamp", type: "uint256" },
+  { name: "nonce", type: "uint256" },
+] as const;
+
+export const policyRegistryAbi = [
+  {
+    type: "function",
+    name: "getPolicy",
+    stateMutability: "view",
+    inputs: [{ name: "policyId", type: "uint256" }],
+    outputs: [
+      {
+        name: "",
+        type: "tuple",
+        components: [
+          { name: "owner", type: "address" },
+          { name: "agent", type: "address" },
+          { name: "maxSpendPerTx", type: "uint256" },
+          { name: "maxSpendPerDay", type: "uint256" },
+          { name: "expiryTimestamp", type: "uint256" },
+          { name: "windowStart", type: "uint256" },
+          { name: "spentInWindow", type: "uint256" },
+          { name: "revoked", type: "bool" },
+        ],
+      },
+    ],
+  },
+  {
+    type: "function",
+    name: "validateIntent",
+    stateMutability: "view",
+    inputs: [
+      { name: "intent", type: "tuple", components: intentComponents },
+      { name: "signature", type: "bytes" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "verifyAndExecuteIntent",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "intent", type: "tuple", components: intentComponents },
+      { name: "signature", type: "bytes" },
+    ],
+    outputs: [{ name: "returnData", type: "bytes" }],
+  },
+  {
+    type: "function",
+    name: "getIntentHash",
+    stateMutability: "view",
+    inputs: [{ name: "intent", type: "tuple", components: intentComponents }],
+    outputs: [{ name: "", type: "bytes32" }],
+  },
+  {
+    type: "function",
+    name: "recoverSignerFromIntent",
+    stateMutability: "view",
+    inputs: [
+      { name: "intent", type: "tuple", components: intentComponents },
+      { name: "signature", type: "bytes" },
+    ],
+    outputs: [{ name: "", type: "address" }],
+  },
+  {
+    type: "function",
+    name: "domainSeparator",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "bytes32" }],
+  },
+  {
+    type: "function",
+    name: "isAllowedTarget",
+    stateMutability: "view",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "target", type: "address" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "hasSelectorRestrictions",
+    stateMutability: "view",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "target", type: "address" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "isSelectorAllowed",
+    stateMutability: "view",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "target", type: "address" },
+      { name: "selector", type: "bytes4" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "spentInCurrentWindow",
+    stateMutability: "view",
+    inputs: [{ name: "policyId", type: "uint256" }],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "remainingDailyAllowance",
+    stateMutability: "view",
+    inputs: [{ name: "policyId", type: "uint256" }],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "policyBalance",
+    stateMutability: "view",
+    inputs: [{ name: "policyId", type: "uint256" }],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "usedNonce",
+    stateMutability: "view",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "nonce", type: "uint256" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  // --- errors: so the verifier can decode reverts into reasons ---
+  { type: "error", name: "PolicyNotFound", inputs: [{ name: "policyId", type: "uint256" }] },
+  { type: "error", name: "PolicyRevokedError", inputs: [{ name: "policyId", type: "uint256" }] },
+  {
+    type: "error",
+    name: "PolicyExpired",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "expiry", type: "uint256" },
+      { name: "nowTs", type: "uint256" },
+    ],
+  },
+  {
+    type: "error",
+    name: "TargetNotAllowed",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "target", type: "address" },
+    ],
+  },
+  {
+    type: "error",
+    name: "DangerousSelector",
+    inputs: [{ name: "selector", type: "bytes4" }],
+  },
+  {
+    type: "error",
+    name: "ExceedsMaxPerTx",
+    inputs: [
+      { name: "value", type: "uint256" },
+      { name: "maxSpendPerTx", type: "uint256" },
+    ],
+  },
+  {
+    type: "error",
+    name: "ExceedsDailyLimit",
+    inputs: [
+      { name: "value", type: "uint256" },
+      { name: "spent", type: "uint256" },
+      { name: "maxSpendPerDay", type: "uint256" },
+    ],
+  },
+  {
+    type: "error",
+    name: "NonceAlreadyUsed",
+    inputs: [
+      { name: "policyId", type: "uint256" },
+      { name: "nonce", type: "uint256" },
+    ],
+  },
+  {
+    type: "error",
+    name: "InvalidSignatureSigner",
+    inputs: [
+      { name: "recovered", type: "address" },
+      { name: "expectedAgent", type: "address" },
+    ],
+  },
+  {
+    type: "error",
+    name: "ModuleRejected",
+    inputs: [
+      { name: "index", type: "uint256" },
+      { name: "module", type: "address" },
+    ],
+  },
+] as const;

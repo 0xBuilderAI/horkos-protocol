@@ -1,0 +1,12 @@
+node_modules/
+out/
+cache/
+dist/
+.env
+.env.local
+contracts/broadcast/
+# NOTE: contracts/lib/ is intentionally NOT ignored — the vendored minimal
+# forge-std shim there must be committed or `forge test` breaks on a fresh clone.
+.DS_Store
+*.log
+coverage/
