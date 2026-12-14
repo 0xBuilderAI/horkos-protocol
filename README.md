@@ -1,8 +1,16 @@
-# Horkos Protocol — Verifiable Agent Intent Protocol (Phase 1 MVP)
+# Horkos Protocol — Verifiable Agent Intent Protocol
 
 Decentralized middleware letting an AI agent execute on-chain calls against an
 **immutable, user-defined policy** — the agent holds only a scoped session key
 and never the owner's master key or funds. Target: Base Sepolia (chain 84532).
+
+**Status (Phases 1–6):** core registry, ERC-20/swap/strategy modules, anchored
+receipt pipeline, tabbed dashboard (policy wizard, fleet view, receipt explorer,
+ZK verify), and ZK compliance proofs (Circom/Groth16, private prover) are built
+and tested (79 Forge tests + SDK/dashboard suites, CI green). Contracts are
+Sepolia-ready via `DeployPhase3/4/5` scripts but **not yet deployed**; the ZK
+verifier uses a dev ceremony (testnet only) and no external audit has been
+completed yet — see `docs/STRATEGY.md` and `SECURITY.md`.
 
 ```
 sdk/src/agent-sdk.ts   signs an EIP-712 Intent with the session key (no raw tx)
@@ -10,7 +18,7 @@ sdk/src/agent-sdk.ts   signs an EIP-712 Intent with the session key (no raw tx)
         ▼
 sdk/src/verifier.ts    permissionless: recovers signer, reads policy on-chain,
         │              re-checks all rules, simulates validateIntent,
-        │              emits ProofOfCompliance (noop-mvp; ZK ProofProvider seam)
+        │              emits ProofOfCompliance (ZK ProofProvider: local/hosted prover, Phase 4)
         ▼  (relayer)
 contracts/src/PolicyRegistry.sol   source of truth: re-validates EVERYTHING
                                    atomically, charges the 24h window, burns
@@ -41,10 +49,13 @@ contracts/src/interfaces/IPolicyModule.sol   ERC-7579-style veto-only hooks
   can reject; they can never loosen core rules, and only a policy's own
   owner can attach one (max 8/policy, bounded gas).
 
-Known Phase-1 limits (documented, not hidden): execution moves native ETH
-value; ERC-20 amount decoding is a Phase-2 PolicyModule. The 24h limit is a
-window anchored at first spend (reset 24h later), not a sliding checkpoint
-queue. Formal audit required before any mainnet value.
+Known limits (documented, not hidden): core execution moves native ETH;
+ERC-20 and swap amounts are enforced by modules (Phase 2/5). The 24h limit is
+a window anchored at first spend (reset 24h later), not a sliding checkpoint
+queue. ZK proofs cover native + ERC-20 transfers and ETH-in swaps (token-in
+swaps over 256 bytes of calldata are Phase 5.1); the verifier uses a dev
+ceremony (testnet only). Formal audit + production MPC ceremony are required
+before any mainnet value.
 
 ## 0. Pseudonymous git identity (repo-local only)
 
