@@ -187,3 +187,55 @@ Audit is a Phase 4 exit criterion for mainnet, not for Sepolia.
 5. Phase 3 stack deployed to Base Sepolia (addresses recorded in README); docs updated;
    all commits `0xBuilderAI`, no trailers; circuit/prover sources absent from public repo
    (verified by file listing in the PR/commit summary).
+
+## 10. Builder-check resolutions (D5–D10, 2026-12-15)
+
+A fresh builder read this spec cold and raised six decision points. Rulings (binding on
+the implementation plan; where they conflict with §5 text above, this section wins):
+
+- **D5 — Amount & asset scope (from Q1).** The circuit proves ONE asset per commitment,
+  keyed `(policyId, asset)` where `asset = address(0)` (native) or an ERC-20 address.
+  Public signals become 9: `[policyCommitment, allowlistRoot, intentHashStruct,
+  nullifier, spendStateBefore, spendStateAfter, nowTs, asset, nonce]`.
+  `policyCommitment = Poseidon(capPerTx, capPerDay, expiry, asset, saltPolicy)`;
+  `spendState = Poseidon(policyId, asset, windowStart, spent, saltState)`.
+  Amount binding: native mode ⇒ amount == intent `value` field; token mode ⇒ calldata
+  must be exactly `transfer` (68 bytes, amount word 2) or `transferFrom` (100 bytes,
+  amount word 3) and the circuit recomputes `keccak256(calldata)` (calldata capped at
+  256 bytes in v1; longer intents are not ZK-attestable in v1). **Swap selectors are
+  Phase 4.1** (amount-word decoding only; path/output checks stay in SwapGuardModule).
+  Selector-restriction/dangerous-selector rules and module vetoes are explicitly
+  **outside** the attested claim. The §6 E2E becomes an ERC-20 transfer receipt.
+- **D6 — Lifecycle (from Q2).** Attestation is **post-execution and voluntary-but-chained**:
+  proofs are generated after `IntentExecuted`, submitted any time later; `nowTs` is the
+  execution-time signal (prover-asserted, cross-checkable against the Phase-3 receipt's
+  block timestamp — dashboard shows both). The verifier contract additionally requires
+  the core nonce to be **used** (`usedNonce[policyId][nonce]`, new public signal) and does
+  **not** check current revoked status (attests history; dashboard shows live status).
+  Skipped receipts break the chain for that asset until D7 reset. Recovery = owner
+  supersede (D8), never a hidden admin path.
+- **D7 — Commitment↔core binding (from Q3).** Registration is **owner-attested** but the
+  registry contract snapshots core `getPolicy` (caps, expiry, windowStart, spentInWindow,
+  timestamp) into storage/events at registration for public comparison. Caps/expiry in
+  the commitment opening CAN be checked against that snapshot by any third party
+  (dashboard flags `owner-attested` vs `matches-core-snapshot`); `initialSpendState`
+  truthfulness for token assets is owner-attested in v1 (native asset: contract snapshots
+  core spent/window at registration). Marketing claim narrowed accordingly: ZK hides the
+  allowlist set, amounts, and salts — core caps were always public.
+- **D8 — Versioning (from Q5).** Commitments are **versioned per `(policyId, asset)`**:
+  `registerCommitment` creates v1, `supersedeCommitment` (owner-only) creates vNext with a
+  new initial spend state; nullifiers are shared across versions (never resettable);
+  spend-state resets only via supersede (transparent event). Targets added to core later
+  are unprovable until supersede; targets removed from core remain provable historically
+  (attestation of past execution — see D6).
+- **D9 — Custody & prover scope (from Q4).** **Local proving is the privacy path** and the
+  Phase 4 deliverable tested end-to-end; salts/witnesses live with the owner/agent locally
+  (SDK keystore file, documented loss = brick → D8 supersede recovery). `HttpProverClient`
+  is interface-only in Phase 4 (documented as confidentiality-trusted convenience);
+  operating a hosted prover is a Phase 4.1 business decision, not built now.
+- **D10 — Ceremony & rotation (from Q6).** Sepolia verifier uses a **dev ceremony,
+  explicitly throwaway** (contract comment + README label; never mainnet). Production MPC
+  ceremony (participants, transcript, toxic-waste handling) is a Phase 4.1 gate before
+  mainnet. Rotation = abandon-and-redeploy accepted for v1; spend-state/nullifier
+  carryover happens via D8 supersede on the new verifier referencing the old verifier's
+  final state (public getter), no in-contract indirection now.

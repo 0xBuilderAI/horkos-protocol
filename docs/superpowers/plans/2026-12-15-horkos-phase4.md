@@ -35,11 +35,12 @@
 
 **Interfaces:**
 - Produces (LOCKED for Tasks 2–3): public signal order —
-  `0 policyCommitment, 1 allowlistRoot, 2 intentHashStruct, 3 nullifier, 4 spendStateBefore, 5 spendStateAfter, 6 nowTs`
+  `0 policyCommitment, 1 allowlistRoot, 2 intentHashStruct, 3 nullifier, 4 spendStateBefore, 5 spendStateAfter, 6 nowTs, 7 asset, 8 nonce` (9 signals, spec §10/D5)
   (if spike fallback changes intent binding, order/names change ONLY via spike report + controller ruling recorded in ledger before Tasks 2–3 integrate).
-- Commitment formulas (both variants): `policyCommitment = Poseidon(capPerTx, capPerDay, expiry, saltPolicy)`;
+- Scope (D5): native + ERC20 `transfer`/`transferFrom` only; calldata ≤256 bytes recomputed (keccak) in-circuit; swap selectors Phase 4.1.
+- Commitment formulas (both variants): `policyCommitment = Poseidon(capPerTx, capPerDay, expiry, asset, saltPolicy)`;
   `allowlistRoot` = depth-8 binary Poseidon tree, leaf = Poseidon(addressField), pair = Poseidon(left, right) by index (NOT sorted), empty subtree hashes precomputed;
-  `spendState = Poseidon(policyId, windowStart, spent, saltState)`;
+  `spendState = Poseidon(policyId, asset, windowStart, spent, saltState)`;
   `nullifier = Poseidon(policyId, nonce, nullifierSalt)`.
 - Circuit asserts spec §5.1 list incl. window-reset transition producing `spendStateAfter`.
 
