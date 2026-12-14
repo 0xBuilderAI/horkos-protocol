@@ -207,6 +207,28 @@ Design: `docs/superpowers/specs/2026-12-15-horkos-phase4-design.md` (incl. build
 - **Phase 4 local E2E**: `npx tsx examples/phase4-e2e.ts` (see file header) → transfer executes →
   local prover proves → state chains twice → replay rejected → `PHASE4 E2E OK`.
 
+## Phase 5 — fleet accountability, strategy guardrails, privacy extension
+
+Spec: `docs/superpowers/specs/2026-12-15-horkos-phase5-design.md` · Plan: `docs/superpowers/plans/2026-12-15-horkos-phase5.md`
+
+- **Fleet accountability** — dashboard fleet home (all policies for an owner/agent with
+  allowance gauges + near-cap flags, click-to-load) and a **governance report generator**
+  (`sdk/src/report.ts` + dashboard mirror): one-click markdown assembled from the policy
+  snapshot and anchored receipts, ready to attach to a DAO proposal.
+- **Strategy guardrail modules** — `TimeWindowModule` (absolute spend windows),
+  `SlippageFloorModule` (amountOutMin floors on the guarded router, fail-closed),
+  `OraclePauseModule` (Chainlink staleness/deviation pause, fail-closed). All veto-only,
+  one-shot owner config, following the ERC-20/SwapGuard patterns. Deploy:
+  `contracts/script/DeployPhase5Modules.s.sol` (needs `REGISTRY_ADDRESS`).
+- **Privacy extension** — swap-scope circuit C (ETH-in + exact-in swap amount derivation;
+  7,031 constraints, ~1.0s prove, ~271k gas verify — dev ceremony, D10), regenerated
+  Groth16 verifier + swap fixture, and a hosted prover service in the **private** repo
+  (`POST /prove` + `/health`, API-key auth, localhost-only by default). Circuit/prover
+  sources remain private; only verifier + fixtures are public.
+- Tests: `forge test` (79), sdk suites incl. `test:report`, dashboard build + `test-verify`.
+- **Phase 5 local E2E**: `npx tsx examples/phase5-e2e.ts` (see file header) → ETH-in swap
+  executes → local prover proves → spend state chains twice → replay rejected → `PHASE5 E2E OK`.
+
 ## Layout
 
 | Path | What |
