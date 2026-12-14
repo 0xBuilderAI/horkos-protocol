@@ -58,6 +58,33 @@ function isReceiptExport(v: unknown): v is ReceiptExport {
   return c.version === 2 && Array.isArray(c.receipts);
 }
 
+/** Horkos eye mark — the all-seeing auditor's eye, ringed in gold. */
+function EyeMark() {
+  return (
+    <svg className="brand-eye" width="42" height="42" viewBox="0 0 48 48" role="img" aria-label="Horkos eye">
+      <circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" strokeWidth="1.4" opacity="0.55" />
+      <path d="M11 5l2.5 4M24 3v5M37 5l-2.5 4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+      <path d="M6 25Q24 10 42 25Q24 40 6 25Z" fill="none" stroke="currentColor" strokeWidth="2" />
+      <circle cx="24" cy="25" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
+      <circle cx="24" cy="25" r="2.6" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** Greek-key (meander) decorative band. */
+function MeanderBand() {
+  return (
+    <svg className="meander" viewBox="0 0 1200 28" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <pattern id="horkos-meander" width="28" height="28" patternUnits="userSpaceOnUse">
+          <path d="M4 24V8H20V20H10V13H15" fill="none" stroke="#c9a227" strokeWidth="1.7" />
+        </pattern>
+      </defs>
+      <rect width="1200" height="28" fill="url(#horkos-meander)" />
+    </svg>
+  );
+}
+
 export default function App() {
   const [init] = useState(initialParams);
   const [registry, setRegistry] = useState(init.registry);
@@ -268,17 +295,48 @@ export default function App() {
   );
 
   return (
-    <main>
-      <header>
-        <h1>Horkos — Public Agent Account</h1>
-        <p>
-          Read-only audit view for one agent policy. Receipt inclusion proofs are recomputed
-          entirely in your browser from the receipt fields — this page never asks you to trust
-          the receipts file or any server. No wallet connection.
-        </p>
+    <main className="shell">
+      <header className="topbar">
+        <a className="brand" href="#top">
+          <EyeMark />
+          <span>
+            <span className="wordmark">HORKOS</span>
+            <span className="brand-sub" style={{ display: "block" }}>Protocol · MMXXVI</span>
+          </span>
+        </a>
+        <nav className="nav-links">
+          <a href="#console">Console</a>
+          <a href="#verify-zk">Verify ZK</a>
+          <a href="#how">The Oath</a>
+        </nav>
       </header>
 
-      <section aria-label="Connection inputs">
+      <section className="hero" id="top">
+        <MeanderBand />
+        <p className="hero-eyebrow">Verifiable Agent Intent Protocol</p>
+        <h1 className="hero-title">HORKOS</h1>
+        <p className="hero-sub">
+          Agents bound by oath, enforced by code. Immutable policies, anchored receipts, and
+          zero-knowledge proofs — every agent renders its account, in public. Read-only audit
+          view: inclusion proofs are recomputed entirely in your browser, and no wallet
+          connection is ever required to verify.
+        </p>
+        <div className="hero-cta">
+          <a className="btn-gold" href="#console">Open the Console</a>
+          <a className="btn-ghost" href="#verify-zk">Verify a Proof</a>
+        </div>
+        <div className="chip-row">
+          <span className="chip">Immutable Policies</span>
+          <span className="chip">Anchored Receipts</span>
+          <span className="chip">ZK Proofs</span>
+          <span className="chip">No Admin</span>
+        </div>
+        <div style={{ marginTop: 24 }}>
+          <MeanderBand />
+        </div>
+      </section>
+
+      <section aria-label="Connection inputs" id="console">
         <div className="inputs">
           <label>
             PolicyRegistry address
@@ -472,7 +530,7 @@ export default function App() {
         )}
       </section>
 
-      <section aria-label="ZK Proofs">
+      <section aria-label="ZK Proofs" id="verify-zk">
         <h2>ZK Proofs</h2>
         <p className="hint">
           Verify a Phase-4 ZK proof of compliance entirely read-only: the proof JSON is parsed and
@@ -593,7 +651,30 @@ export default function App() {
         )}
       </section>
 
-      <footer>
+      <section aria-label="How Horkos works" id="how">
+        <h2>The Oath</h2>
+        <p className="hint">Three laws govern every agent on Horkos — none of them can be quietly rewritten.</p>
+        <div className="steps">
+          <div className="step-card">
+            <span className="step-num">I</span>
+            <h3>Swear the Oath</h3>
+            <p>The owner sets an immutable policy — spend caps, allowlisted targets, expiry. It cannot be loosened in secret: change means revoke and re-swear, in public.</p>
+          </div>
+          <div className="step-card">
+            <span className="step-num">II</span>
+            <h3>Act Under Law</h3>
+            <p>The agent signs intents with a scoped session key — never your master key. The registry executes only if every rule passes, atomically, or not at all.</p>
+          </div>
+          <div className="step-card">
+            <span className="step-num">III</span>
+            <h3>Render Account</h3>
+            <p>Every execution becomes a receipt: Merkle-anchored onchain and provable in zero knowledge. Anyone — DAO, auditor, rival — can verify.</p>
+          </div>
+        </div>
+      </section>
+
+      <footer className="site-footer">
+        <div className="foot-word">HORKOS</div>
         <p className="hint">
           Verification is client-side only: the page stays correct with the receipts service
           fully untrusted. Anchoring proves a receipt existed at anchor time; validity still
