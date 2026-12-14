@@ -695,7 +695,7 @@ export default function App() {
             in your browser. No wallet connection.
           </p>
           <div className="hero-cta">
-            <a className="btn-gold" href="#console">Inspect an agent</a>
+            <a className="btn-gold" href="#overview">Inspect an agent</a>
             <a className="btn-ghost" href="#verify-zk">Verify a ZK proof</a>
           </div>
         </div>
