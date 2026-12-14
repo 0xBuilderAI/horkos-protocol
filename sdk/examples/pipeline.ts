@@ -26,6 +26,10 @@
  *                             if reorg depth matters to you)
  *   HORKOS_FROM_BLOCK         optional — backfill IntentExecuted logs from
  *                             this block on startup (restart recovery)
+ *   HORKOS_ALERT_WEBHOOK_URL  optional — POST near-cap alerts here after
+ *                             anchoring (JSON {event:"near_cap",...})
+ *   HORKOS_ALERT_THRESHOLD_PERCENT optional (default 85)
+ *   HORKOS_ALERT_COOLDOWN_MS  optional (default 3600000)
  *
  * Run:  cd sdk && npm install && npx tsx examples/pipeline.ts
  */
@@ -45,6 +49,14 @@ function optInt(name: string): number | undefined {
   if (v === undefined || v === "") return undefined;
   const n = Number(v);
   if (!Number.isInteger(n) || n < 0) throw new Error(`Env ${name} must be a non-negative integer, got "${v}"`);
+  return n;
+}
+
+function optNumber(name: string): number | undefined {
+  const v = process.env[name];
+  if (v === undefined || v === "") return undefined;
+  const n = Number(v);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`Env ${name} must be a non-negative number, got "${v}"`);
   return n;
 }
 
@@ -69,6 +81,8 @@ async function main() {
   const journal = new FileReceiptJournal(journalPath);
   await journal.load();
 
+  const alertThresholdPercent = optNumber("HORKOS_ALERT_THRESHOLD_PERCENT");
+  const alertCooldownMs = optInt("HORKOS_ALERT_COOLDOWN_MS");
   const handle = startPipeline({
     publicClient,
     registryAddress: registry,
@@ -82,6 +96,9 @@ async function main() {
     exportPath: process.env.HORKOS_EXPORT_PATH ?? "./receipts-export.json",
     tickIntervalMs: optInt("HORKOS_TICK_INTERVAL_MS") ?? 60000,
     ...(process.env.HORKOS_FROM_BLOCK ? { fromBlock: BigInt(process.env.HORKOS_FROM_BLOCK) } : {}),
+    ...(process.env.HORKOS_ALERT_WEBHOOK_URL ? { alertWebhookUrl: process.env.HORKOS_ALERT_WEBHOOK_URL } : {}),
+    ...(alertThresholdPercent !== undefined ? { alertThresholdPercent } : {}),
+    ...(alertCooldownMs !== undefined ? { alertCooldownMs } : {}),
   });
 
   console.log(

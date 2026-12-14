@@ -256,6 +256,16 @@ export interface AnchorSchedulerOptions {
   /** Test/integration seam for reconcile lookups; defaults to getLogs. */
   findBatchByRoot?: FindBatchByRoot;
   nowSeconds?: () => number;
+  /** PolicyRegistry address for near-cap alert reads. Falls back to each
+   *  receipt's `registry` when unset. */
+  registryAddress?: Address;
+  /** If set, after each successful anchor tick a near-cap POST is sent here
+   *  for any just-anchored policy at/above the threshold (best-effort). */
+  alertWebhookUrl?: string;
+  /** Near-cap threshold in percent of maxSpendPerDay (default 85). */
+  alertThresholdPercent?: number;
+  /** Per-policy alert cooldown in ms (default 3_600_000 = 1h). */
+  alertCooldownMs?: number;
 }
 
 export interface TickResult {
@@ -278,6 +288,12 @@ export class AnchorScheduler {
   private readonly submitter: AnchorSubmitter | undefined;
   private readonly findBatchByRoot: FindBatchByRoot | undefined;
   private readonly nowSeconds: () => number;
+  private readonly registryAddress: Address | undefined;
+  private readonly alertWebhookUrl: string | undefined;
+  private readonly alertThresholdPercent: number;
+  private readonly alertCooldownMs: number;
+  /** policyId → last near-cap alert attempt (ms epoch, in-memory only). */
+  private readonly lastAlertAtMs = new Map<string, number>();
 
   constructor(opts: AnchorSchedulerOptions) {
     this.journal = opts.journal;
@@ -291,6 +307,78 @@ export class AnchorScheduler {
     this.submitter = opts.submitter;
     this.findBatchByRoot = opts.findBatchByRoot;
     this.nowSeconds = opts.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
+    this.registryAddress = opts.registryAddress;
+    this.alertWebhookUrl = opts.alertWebhookUrl;
+    this.alertThresholdPercent = opts.alertThresholdPercent ?? 85;
+    this.alertCooldownMs = opts.alertCooldownMs ?? 3_600_000;
+  }
+
+  /**
+   * Near-cap webhook alerts (best-effort, Phase 6): for each unique
+   * policyId among just-anchored receipts, read spent/cap from the
+   * registry; at/above threshold and cooldown elapsed → POST JSON.
+   * Every failure is logged to stderr only — this never throws and
+   * never breaks (or rolls back) anchoring.
+   */
+  private async checkNearCapAlerts(receipts: readonly ComplianceReceipt[]): Promise<void> {
+    if (!this.alertWebhookUrl || !this.publicClient) return;
+    const url = this.alertWebhookUrl;
+    const uniquePolicyIds = [...new Set(receipts.map((r) => r.policyId))];
+    for (const policyId of uniquePolicyIds) {
+      try {
+        const nowMs = Date.now();
+        const last = this.lastAlertAtMs.get(policyId);
+        if (last !== undefined && nowMs - last < this.alertCooldownMs) continue;
+        const pulled = receipts.find((r) => r.policyId === policyId);
+        const registry = this.registryAddress ?? pulled?.registry;
+        if (!registry) continue;
+        const id = BigInt(policyId);
+        const spent = (await this.publicClient.readContract({
+          address: registry,
+          abi: policyRegistryAbi,
+          functionName: "spentInCurrentWindow",
+          args: [id],
+        })) as bigint;
+        const policy = (await this.publicClient.readContract({
+          address: registry,
+          abi: policyRegistryAbi,
+          functionName: "getPolicy",
+          args: [id],
+        })) as { maxSpendPerDay: bigint };
+        const cap = policy.maxSpendPerDay;
+        if (typeof spent !== "bigint" || typeof cap !== "bigint" || cap <= 0n) continue;
+        // Basis-point math in bigint, then to a percent with 2dp.
+        const percent = Number((spent * 10000n) / cap) / 100;
+        if (percent < this.alertThresholdPercent) continue;
+        // Record the attempt before POSTing so a failing webhook cannot
+        // be retried in a tight loop on the next tick.
+        this.lastAlertAtMs.set(policyId, nowMs);
+        const payload = {
+          event: "near_cap",
+          policyId,
+          spent: spent.toString(),
+          cap: cap.toString(),
+          percent,
+          timestamp: nowMs,
+        };
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          console.error(
+            `[horkos pipeline] near-cap alert webhook for policy ${policyId} returned HTTP ${res.status}`,
+          );
+        }
+      } catch (err) {
+        console.error(
+          `[horkos pipeline] near-cap alert for policy ${policyId} failed: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
   }
 
   private get manualMode(): boolean {
@@ -399,6 +487,12 @@ export class AnchorScheduler {
       });
     }
     await this.writeExport();
+    // Best-effort only: alerts must never throw or break anchoring.
+    await this.checkNearCapAlerts(receipts).catch((err) => {
+      console.error(
+        `[horkos pipeline] near-cap alert check failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    });
     return {
       root,
       count: receipts.length,
@@ -709,6 +803,12 @@ export interface PipelineConfig {
   tickIntervalMs?: number;
   /** If set, backfill from this block on start (restart recovery). */
   fromBlock?: bigint;
+  /** Near-cap alert webhook URL (passed through to the scheduler). */
+  alertWebhookUrl?: string;
+  /** Near-cap threshold percent (default 85 in the scheduler). */
+  alertThresholdPercent?: number;
+  /** Near-cap per-policy cooldown in ms (default 3_600_000). */
+  alertCooldownMs?: number;
 }
 
 export interface PipelineHandle {
@@ -741,6 +841,12 @@ export function startPipeline(config: PipelineConfig): PipelineHandle {
     ...(config.submitter ? { submitter: config.submitter } : {}),
     ...(config.findBatchByRoot ? { findBatchByRoot: config.findBatchByRoot } : {}),
     ...(config.nowSeconds ? { nowSeconds: config.nowSeconds } : {}),
+    registryAddress: config.registryAddress,
+    ...(config.alertWebhookUrl !== undefined ? { alertWebhookUrl: config.alertWebhookUrl } : {}),
+    ...(config.alertThresholdPercent !== undefined
+      ? { alertThresholdPercent: config.alertThresholdPercent }
+      : {}),
+    ...(config.alertCooldownMs !== undefined ? { alertCooldownMs: config.alertCooldownMs } : {}),
   });
 
   const tick = async (): Promise<void> => {

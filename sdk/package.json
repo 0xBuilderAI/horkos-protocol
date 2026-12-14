@@ -19,6 +19,7 @@
     "test:zk": "tsx test/zk.ts",
     "test:report": "tsx test/report.ts",
     "pipeline": "tsx examples/pipeline.ts",
+    "quickstart": "tsx examples/quickstart.ts",
     "build": "tsc"
   },
   "dependencies": {
