@@ -45,9 +45,7 @@ export const zkComplianceVerifierAbi = [
       { name: "spendStateBefore", type: "bytes32" },
       { name: "spendStateAfter", type: "bytes32" },
       { name: "nowTs", type: "uint256" },
-      { name: "proofA", type: "uint256[2]" },
-      { name: "proofB", type: "uint256[2][2]" },
-      { name: "proofC", type: "uint256[2]" },
+      { name: "proof", type: "uint256[8]" }, // flattened [a0,a1,b00,b01,b10,b11,c0,c1]
     ],
     outputs: [{ name: "", type: "bool" }],
   },
@@ -95,7 +93,12 @@ export function resolveZkVerifierAddress(explicit?: string | null): Address | nu
 
 /** Map a parsed proof to the verifyProof argument tuple (locked order above). */
 export function zkProofToVerifyArgs(proof: ZkProof) {
-  const toPair = (p: [string, string]): [bigint, bigint] => [BigInt(p[0]), BigInt(p[1])];
+  const flatProof: [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint] = [
+    BigInt(proof.proof.a[0]), BigInt(proof.proof.a[1]),
+    BigInt(proof.proof.b[0][0]), BigInt(proof.proof.b[0][1]),
+    BigInt(proof.proof.b[1][0]), BigInt(proof.proof.b[1][1]),
+    BigInt(proof.proof.c[0]), BigInt(proof.proof.c[1]),
+  ];
   return [
     BigInt(proof.policyId),
     proof.asset,
@@ -107,9 +110,7 @@ export function zkProofToVerifyArgs(proof: ZkProof) {
     proof.spendStateBefore,
     proof.spendStateAfter,
     BigInt(proof.nowTs),
-    toPair(proof.proof.a),
-    [toPair(proof.proof.b[0]), toPair(proof.proof.b[1])],
-    toPair(proof.proof.c),
+    flatProof,
   ] as const;
 }
 

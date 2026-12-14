@@ -413,9 +413,7 @@ export const zkComplianceVerifierAbi = [
       { name: "spendStateBefore", type: "bytes32" },
       { name: "spendStateAfter", type: "bytes32" },
       { name: "nowTs", type: "uint256" },
-      { name: "proofA", type: "uint256[2]" },
-      { name: "proofB", type: "uint256[2][2]" },
-      { name: "proofC", type: "uint256[2]" },
+      { name: "proof", type: "uint256[8]" }, // flattened [a0,a1,b00,b01,b10,b11,c0,c1] (wrapper encoding)
     ],
     outputs: [],
   },
@@ -434,9 +432,7 @@ export const zkComplianceVerifierAbi = [
       { name: "spendStateBefore", type: "bytes32" },
       { name: "spendStateAfter", type: "bytes32" },
       { name: "nowTs", type: "uint256" },
-      { name: "proofA", type: "uint256[2]" },
-      { name: "proofB", type: "uint256[2][2]" },
-      { name: "proofC", type: "uint256[2]" },
+      { name: "proof", type: "uint256[8]" }, // flattened [a0,a1,b00,b01,b10,b11,c0,c1] (wrapper encoding)
     ],
     outputs: [{ name: "", type: "bool" }],
   },

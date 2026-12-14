@@ -169,7 +169,7 @@ if (zkParsed) {
   );
   const vargs = zkProofToVerifyArgs(zkParsed);
   check(
-    "ZK verifyProof args map (policyId, asset, nonce, 6x bytes32, nowTs, a, b, c)",
+    "ZK verifyProof args map (policyId, asset, nonce, 6x bytes32, nowTs, flattened proof[8])",
     vargs[0] === 7n &&
       vargs[1] === zkParsed.asset &&
       vargs[2] === 42n &&
@@ -180,9 +180,10 @@ if (zkParsed) {
       vargs[7] === zkParsed.spendStateBefore &&
       vargs[8] === zkParsed.spendStateAfter &&
       vargs[9] === 1765804800n &&
+      vargs[10].length === 8 &&
       vargs[10][0] === 1n && vargs[10][1] === 2n &&
-      vargs[11][0]![0] === 3n && vargs[11][0]![1] === 4n && vargs[11][1]![0] === 5n && vargs[11][1]![1] === 6n &&
-      vargs[12][0] === 7n && vargs[12][1] === 8n,
+      vargs[10][2] === 3n && vargs[10][3] === 4n && vargs[10][4] === 5n && vargs[10][5] === 6n &&
+      vargs[10][6] === 7n && vargs[10][7] === 8n,
   );
 }
 

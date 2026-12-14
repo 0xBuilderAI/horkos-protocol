@@ -668,9 +668,7 @@ interface ResolvedProofCall {
   spendStateBefore: Hex;
   spendStateAfter: Hex;
   nowTs: bigint;
-  proofA: [bigint, bigint];
-  proofB: [[bigint, bigint], [bigint, bigint]];
-  proofC: [bigint, bigint];
+  proof: [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint]; // flattened [a0,a1,b00,b01,b10,b11,c0,c1]
 }
 
 /** Assemble the 9 locked-order public signals (decimal strings) from explicit fields. */
@@ -712,12 +710,12 @@ function resolveProofCall(
   const nonce = assertFieldElement(params.nonce, "nonce");
   const assetField = addressField(params.asset, "asset");
   const proof = parseGroth16Proof(params.proof);
-  const proofA: [bigint, bigint] = [BigInt(proof.a[0]), BigInt(proof.a[1])];
-  const proofB: [[bigint, bigint], [bigint, bigint]] = [
-    [BigInt(proof.b[0][0]), BigInt(proof.b[0][1])],
-    [BigInt(proof.b[1][0]), BigInt(proof.b[1][1])],
+  const flatProof: [bigint, bigint, bigint, bigint, bigint, bigint, bigint, bigint] = [
+    BigInt(proof.a[0]), BigInt(proof.a[1]),
+    BigInt(proof.b[0][0]), BigInt(proof.b[0][1]),
+    BigInt(proof.b[1][0]), BigInt(proof.b[1][1]),
+    BigInt(proof.c[0]), BigInt(proof.c[1]),
   ];
-  const proofC: [bigint, bigint] = [BigInt(proof.c[0]), BigInt(proof.c[1])];
 
   let signals: bigint[];
   if (params.publicSignals !== undefined) {
@@ -770,9 +768,7 @@ function resolveProofCall(
     spendStateBefore: fieldToHex(signals[4]!, "spendStateBefore"),
     spendStateAfter: fieldToHex(signals[5]!, "spendStateAfter"),
     nowTs: signals[6]!,
-    proofA,
-    proofB,
-    proofC,
+    proof: flatProof,
   };
 }
 
@@ -795,7 +791,7 @@ export async function submitProof(params: SubmitProofParams): Promise<Hex> {
       r.policyId, r.asset, r.nonce,
       r.policyCommitment, r.allowlistRoot, r.intentHash, r.nullifier,
       r.spendStateBefore, r.spendStateAfter, r.nowTs,
-      r.proofA, r.proofB, r.proofC,
+      r.proof,
     ],
   });
 }
@@ -814,7 +810,7 @@ export async function verifyProofOnchain(params: VerifyProofOnchainParams): Prom
       r.policyId, r.asset, r.nonce,
       r.policyCommitment, r.allowlistRoot, r.intentHash, r.nullifier,
       r.spendStateBefore, r.spendStateAfter, r.nowTs,
-      r.proofA, r.proofB, r.proofC,
+      r.proof,
     ],
   });
 }

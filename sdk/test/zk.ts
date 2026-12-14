@@ -307,7 +307,7 @@ console.log("local prover OK — stdin/stdout spawn, missing binary raises Prove
 const expectedSubmitArgs = [
   7n, ASSET, 42n,
   toHex(11n), toHex(22n), toHex(33n), toHex(44n), toHex(55n), toHex(66n), BigInt(NOW_TS),
-  [101n, 202n], [[303n, 404n], [505n, 606n]], [707n, 808n],
+  [101n, 202n, 303n, 404n, 505n, 606n, 707n, 808n], // flattened proof (wrapper encoding)
 ];
 {
   let written: {
