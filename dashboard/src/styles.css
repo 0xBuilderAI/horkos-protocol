@@ -320,3 +320,11 @@ code, .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo
 .receipt-side { display: flex; gap: 6px; align-items: flex-start; flex-wrap: wrap; justify-content: flex-end; flex: none; }
 .fleet-row { cursor: pointer; }
 .fleet-row:hover td { background: rgba(255,255,255,0.03); }
+.wizard-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.targets-input { width: 100%; min-height: 78px; resize: vertical; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: 12px; }
+.stat-strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 14px 0; }
+.stat { border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; background: rgba(255,255,255,0.025); }
+.stat-value { font-family: "Space Grotesk", sans-serif; font-size: 30px; font-weight: 700; color: var(--paper); display: block; line-height: 1.1; }
+.stat-label { color: var(--faint); font-size: 12.5px; display: block; margin-top: 4px; }
+.net-chip { padding: 6px 14px; font-size: 12.5px; text-transform: none; letter-spacing: normal; font-family: inherit; }
+@media (max-width: 640px) { .stat-strip { grid-template-columns: 1fr; } }

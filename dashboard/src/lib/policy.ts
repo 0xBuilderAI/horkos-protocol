@@ -250,3 +250,70 @@ export function policyStatus(
   if (policy.expiryTimestamp <= BigInt(Math.floor(nowSeconds))) return "expired";
   return "active";
 }
+
+// --- Policy creation (Phase 6 wizard) ---
+export const policyRegistryWriteAbi = [
+  {
+    type: "function",
+    name: "createPolicy",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "agent", type: "address" },
+      { name: "maxSpendPerTx", type: "uint256" },
+      { name: "maxSpendPerDay", type: "uint256" },
+      { name: "allowedTargets", type: "address[]" },
+      { name: "expiryTimestamp", type: "uint256" },
+    ],
+    outputs: [{ name: "policyId", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "deposit",
+    stateMutability: "payable",
+    inputs: [{ name: "policyId", type: "uint256" }],
+    outputs: [],
+  },
+  {
+    type: "function",
+    name: "policyCount",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "event",
+    name: "PolicyCreated",
+    inputs: [
+      { name: "policyId", type: "uint256", indexed: true },
+      { name: "owner", type: "address", indexed: true },
+      { name: "agent", type: "address", indexed: true },
+      { name: "maxSpendPerTx", type: "uint256", indexed: false },
+      { name: "maxSpendPerDay", type: "uint256", indexed: false },
+      { name: "expiryTimestamp", type: "uint256", indexed: false },
+    ],
+  },
+] as const;
+
+/** Contract cap: at most 32 allowed targets per policy. */
+export const MAX_TARGETS_PER_POLICY = 32;
+
+/**
+ * Latest policy IDs, descending, from a registry `policyCount`.
+ * Policy IDs start at 1 (id 0 means "none"), so the newest policy is
+ * `count` itself. Pure — used by the network-home latest row and tests.
+ */
+export function latestPolicyIds(count: bigint | number, limit = 10): bigint[] {
+  const total = typeof count === "bigint" ? count : BigInt(Math.trunc(count));
+  if (total <= 0n || limit <= 0) return [];
+  const n = total < BigInt(limit) ? total : BigInt(limit);
+  const out: bigint[] = [];
+  for (let i = 0n; i < n; i++) out.push(total - i);
+  return out;
+}
+
+/** Expiry unix timestamp (seconds) `days` from `nowSeconds`. */
+export function expiryTimestampFromDays(days: number, nowSeconds: number): bigint {
+  return BigInt(nowSeconds) + BigInt(days) * 86400n;
+}
+
+export type PolicyTarget = Address;

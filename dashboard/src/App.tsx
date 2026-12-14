@@ -13,9 +13,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createPublicClient,
+  createWalletClient,
+  custom,
   formatEther,
   http,
   isAddress,
+  parseEventLogs,
   type Address,
   type Hex,
 } from "viem";
@@ -26,10 +29,14 @@ import type { BatchView, PolicyView, ReceiptExport, ReceiptExportEntry } from ".
 import { verifyReceiptLocal, type ReceiptVerification } from "./lib/verify";
 import { verifyZkProofOnchain, type ZkVerificationResult } from "./lib/zk";
 import {
-  activityByDay, allowancePercent, capFleetIds, chainName, explorerAddressUrl, explorerTxUrl,
-  humanAction, isNearCap, mergePolicyIds, merkleSteps, moduleReadAbi, policyIdsFromReceipts,
-  policyStatus, portfolioReadAbi, type ModuleCard,
+  activityByDay, allowancePercent, capFleetIds, chainName, expiryTimestampFromDays, explorerAddressUrl, explorerTxUrl,
+  humanAction, isNearCap, latestPolicyIds, mergePolicyIds, merkleSteps, moduleReadAbi, policyIdsFromReceipts,
+  policyRegistryWriteAbi, policyStatus, portfolioReadAbi, type ModuleCard,
 } from "./lib/policy";
+import {
+  chainForRpc, connectInjectedWallet, getInjectedProvider, parseCapEther,
+  shortErrorMessage, validatePolicyDraft,
+} from "./lib/wallet";
 import { generateGovernanceReport } from "./lib/report";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
@@ -130,7 +137,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
 
   const client = useMemo(
-    () => createPublicClient({ chain: baseSepolia, transport: http(rpc || undefined) }),
+    () => createPublicClient({ chain: chainForRpc(rpc), transport: http(rpc || undefined) }),
     [rpc],
   );
 
@@ -216,6 +223,178 @@ export default function App() {
       setBatchError(`Batch read failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
     }
   }, [client, anchor]);
+
+  // --- Phase 6: network home (best-effort, each read independent) ---
+  const [netPolicyCount, setNetPolicyCount] = useState<bigint | null>(null);
+  const [netBatchCount, setNetBatchCount] = useState<bigint | null>(null);
+  const [netTotalAnchored, setNetTotalAnchored] = useState<bigint | null>(null);
+
+  const loadNetworkHome = useCallback(async () => {
+    if (isAddress(registry)) {
+      try {
+        setNetPolicyCount(
+          await client.readContract({ address: registry, abi: policyRegistryWriteAbi, functionName: "policyCount" }),
+        );
+      } catch {
+        setNetPolicyCount(null);
+      }
+    } else {
+      setNetPolicyCount(null);
+    }
+    if (isAddress(anchor)) {
+      try {
+        setNetBatchCount(
+          await client.readContract({ address: anchor, abi: complianceAnchorReadAbi, functionName: "batchCount" }),
+        );
+      } catch {
+        setNetBatchCount(null);
+      }
+      try {
+        setNetTotalAnchored(
+          await client.readContract({ address: anchor, abi: complianceAnchorReadAbi, functionName: "totalReceiptsAnchored" }),
+        );
+      } catch {
+        setNetTotalAnchored(null);
+      }
+    } else {
+      setNetBatchCount(null);
+      setNetTotalAnchored(null);
+    }
+  }, [client, registry, anchor]);
+
+  // Debounced: registry/anchor/RPC inputs call this on every keystroke.
+  useEffect(() => {
+    const t = setTimeout(() => void loadNetworkHome(), 500);
+    return () => clearTimeout(t);
+  }, [loadNetworkHome]);
+
+  // --- Phase 6: policy-creation wizard (injected wallet, validated first) ---
+  const [wizardOpen, setWizardOpen] = useState(() => !init.policyId);
+  const [hasInjectedWallet] = useState(() => getInjectedProvider() != null);
+  const [walletAddress, setWalletAddress] = useState<Address | null>(null);
+  const [walletChainId, setWalletChainId] = useState<number | null>(null);
+  const [walletError, setWalletError] = useState<string | null>(null);
+  const [wAgent, setWAgent] = useState("");
+  const [wPerTx, setWPerTx] = useState("0.1");
+  const [wPerDay, setWPerDay] = useState("0.5");
+  const [wTargets, setWTargets] = useState("");
+  const [wExpiryDays, setWExpiryDays] = useState("30");
+  const [wDeposit, setWDeposit] = useState("");
+  const [wizardBusy, setWizardBusy] = useState(false);
+  const [wizardStatus, setWizardStatus] = useState<string | null>(null);
+  const [wizardError, setWizardError] = useState<string | null>(null);
+  const [wizardAttempted, setWizardAttempted] = useState(false);
+
+  const wizardDraft = useMemo(
+    () => ({ agent: wAgent, perTxEther: wPerTx, perDayEther: wPerDay, targetsText: wTargets, expiryDays: wExpiryDays }),
+    [wAgent, wPerTx, wPerDay, wTargets, wExpiryDays],
+  );
+  const wizardDraftError = useMemo(() => {
+    try {
+      validatePolicyDraft(wizardDraft);
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }, [wizardDraft]);
+
+  const connectWallet = useCallback(async () => {
+    setWalletError(null);
+    try {
+      const { address, chainId } = await connectInjectedWallet();
+      setWalletAddress(address);
+      setWalletChainId(chainId);
+    } catch (err) {
+      setWalletAddress(null);
+      setWalletError(shortErrorMessage(err, "Wallet connection failed."));
+    }
+  }, []);
+
+  const createPolicyWizard = useCallback(async () => {
+    setWizardAttempted(true);
+    setWizardError(null);
+    setWizardStatus(null);
+    // Validate BEFORE any wallet prompt or transaction (Review Focus).
+    let validated: ReturnType<typeof validatePolicyDraft>;
+    try {
+      validated = validatePolicyDraft(wizardDraft);
+    } catch (err) {
+      setWizardError(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    let depositWei = 0n;
+    if (wDeposit.trim()) {
+      try {
+        depositWei = parseCapEther(wDeposit);
+      } catch (err) {
+        setWizardError(`depositEther: ${err instanceof Error ? err.message.replace(/^cap:\s*/, "") : String(err)}`);
+        return;
+      }
+    }
+    if (!isAddress(registry)) {
+      setWizardError("Enter a valid PolicyRegistry address (Network settings (top bar)) before creating a policy.");
+      return;
+    }
+    const provider = getInjectedProvider();
+    if (!provider) {
+      setWizardError("No injected wallet found. Install a wallet extension (e.g. MetaMask) or open this page in a wallet browser, then try again.");
+      return;
+    }
+    if (!walletAddress) {
+      setWizardError("Connect your wallet first.");
+      return;
+    }
+    setWizardBusy(true);
+    try {
+      const chain = chainForRpc(rpc);
+      const walletClient = createWalletClient({ account: walletAddress, chain, transport: custom(provider) });
+      const expiryTimestamp = expiryTimestampFromDays(validated.expiryDays, Math.floor(Date.now() / 1000));
+      setWizardStatus("Confirm the createPolicy transaction in your wallet…");
+      const hash = await walletClient.writeContract({
+        account: walletAddress,
+        chain,
+        address: registry,
+        abi: policyRegistryWriteAbi,
+        functionName: "createPolicy",
+        args: [validated.agent, validated.maxPerTx, validated.maxPerDay, validated.targets, expiryTimestamp],
+      });
+      setWizardStatus(`createPolicy submitted (${short(hash)}) — waiting for confirmation…`);
+      const receipt = await client.waitForTransactionReceipt({ hash });
+      const created = parseEventLogs({ abi: policyRegistryWriteAbi, logs: receipt.logs, eventName: "PolicyCreated" })[0];
+      if (receipt.status !== "success" || !created) {
+        throw new Error("createPolicy transaction did not emit PolicyCreated (reverted or logs unreadable).");
+      }
+      const newId = created.args.policyId;
+      let depositNote = "";
+      if (depositWei > 0n) {
+        try {
+          setWizardStatus(`Policy #${newId.toString()} created. Confirm the deposit transaction in your wallet…`);
+          const depHash = await walletClient.writeContract({
+            account: walletAddress,
+            chain,
+            address: registry,
+            abi: policyRegistryWriteAbi,
+            functionName: "deposit",
+            args: [newId],
+            value: depositWei,
+          });
+          const depReceipt = await client.waitForTransactionReceipt({ hash: depHash });
+          if (depReceipt.status !== "success") throw new Error("deposit transaction reverted");
+          depositNote = ` Deposited ${formatEther(depositWei)} ETH.`;
+        } catch (err) {
+          // The policy exists either way — surface the deposit failure, don't lose the id.
+          depositNote = ` (deposit failed: ${shortErrorMessage(err)})`;
+        }
+      }
+      setWizardStatus(`Policy #${newId.toString()} created.${depositNote} Loading it below…`);
+      await loadPolicy(newId);
+      await loadNetworkHome();
+    } catch (err) {
+      setWizardError(shortErrorMessage(err));
+    } finally {
+      setWizardBusy(false);
+    }
+  }, [wizardDraft, wDeposit, registry, walletAddress, rpc, client, loadPolicy, loadNetworkHome]);
 
   const acceptExport = useCallback((data: unknown, source: string) => {
     if (!isReceiptExport(data)) {
@@ -526,6 +705,130 @@ export default function App() {
           <p className="proof-caption">Example proof. Real proofs are checked against the live verifier below — replays and understated spend cannot pass.</p>
         </div>
       </section>
+      </>)}
+
+      {view === "overview" && (<>
+      <section aria-label="Create policy">
+        <div className="wizard-head">
+          <h2>Create policy</h2>
+          <button type="button" className="secondary" onClick={() => setWizardOpen((o) => !o)} aria-expanded={wizardOpen}>
+            {wizardOpen ? "Hide" : "Show"}
+          </button>
+        </div>
+        <p className="hint">
+          Create a new agent spending policy, signed only by your own injected wallet. Uses the PolicyRegistry and RPC from Network settings (top bar). Limits are immutable once created —
+          validate carefully before confirming in your wallet.
+        </p>
+        {wizardOpen && (
+          <>
+            {!hasInjectedWallet ? (
+              <p className="hint">
+                <span className="badge warn">No wallet detected</span> Install a wallet extension
+                (e.g. MetaMask) or open this page in a wallet browser, then reload — browsing,
+                verification, and stats below keep working without one.
+              </p>
+            ) : (
+              <div className="row-actions">
+                <button type="button" onClick={() => void connectWallet()} disabled={wizardBusy}>
+                  {walletAddress ? `Connected ${short(walletAddress)}` : "Connect wallet"}
+                </button>
+                {walletAddress && (
+                  <span className="hint">
+                    {walletChainId != null ? `chain ${walletChainId}` : "connected"}
+                    {walletChainId != null && walletChainId !== chainForRpc(rpc).id
+                      ? ` (RPC below targets ${chainForRpc(rpc).name} #${chainForRpc(rpc).id} — your wallet may prompt to switch)`
+                      : ""}
+                  </span>
+                )}
+              </div>
+            )}
+            {walletError && <p className="error">{walletError}</p>}
+            <div className="inputs">
+              <label>
+                Agent address (session key)
+                <input value={wAgent} onChange={(e) => setWAgent(e.target.value)} placeholder="0x…" spellCheck={false} />
+              </label>
+              <label>
+                Max per tx (ETH)
+                <input value={wPerTx} onChange={(e) => setWPerTx(e.target.value)} placeholder="0.1" inputMode="decimal" spellCheck={false} />
+              </label>
+              <label>
+                Max per day (ETH)
+                <input value={wPerDay} onChange={(e) => setWPerDay(e.target.value)} placeholder="0.5" inputMode="decimal" spellCheck={false} />
+              </label>
+              <label>
+                Expiry (days, 1–3650)
+                <input value={wExpiryDays} onChange={(e) => setWExpiryDays(e.target.value)} placeholder="30" inputMode="numeric" spellCheck={false} />
+              </label>
+              <label>
+                Optional deposit (ETH)
+                <input value={wDeposit} onChange={(e) => setWDeposit(e.target.value)} placeholder="0" inputMode="decimal" spellCheck={false} />
+              </label>
+            </div>
+            <label>
+              Allowed targets (one address per line, or comma-separated)
+              <textarea
+                className="targets-input"
+                value={wTargets}
+                onChange={(e) => setWTargets(e.target.value)}
+                placeholder={"0x…\n0x…"}
+                spellCheck={false}
+              />
+            </label>
+            {(wizardAttempted || wAgent.trim() || wTargets.trim()) && wizardDraftError && (
+              <p className="error">{wizardDraftError}</p>
+            )}
+            <div className="row-actions">
+              <button type="button" onClick={() => void createPolicyWizard()} disabled={wizardBusy || !walletAddress || wizardDraftError != null}>
+                {wizardBusy ? "Working…" : "Create policy"}
+              </button>
+              {!walletAddress && <span className="hint">Connect a wallet to enable creation.</span>}
+              {walletAddress && wizardDraftError != null && <span className="hint">Fix the highlighted field above to enable creation.</span>}
+            </div>
+            {wizardError && <p className="error">{wizardError}</p>}
+            {wizardStatus && <p aria-live="polite">{wizardStatus}</p>}
+          </>
+        )}
+      </section>
+
+      <section aria-label="Network">
+        <h2>Network</h2>
+        <p className="hint">Protocol totals read from chain — each stat loads independently and shows “—” when unreadable.</p>
+        <div className="stat-strip">
+          <div className="stat">
+            <span className="stat-value">{netPolicyCount != null ? netPolicyCount.toString() : "—"}</span>
+            <span className="stat-label">Policies total</span>
+          </div>
+          <div className="stat">
+            <span className="stat-value">{netBatchCount != null ? netBatchCount.toString() : "—"}</span>
+            <span className="stat-label">Batches anchored</span>
+          </div>
+          <div className="stat">
+            <span className="stat-value">{netTotalAnchored != null ? netTotalAnchored.toString() : "—"}</span>
+            <span className="stat-label">Receipts anchored</span>
+          </div>
+        </div>
+        <div className="row-actions">
+          <button type="button" className="secondary" onClick={() => void loadNetworkHome()}>Refresh network stats</button>
+        </div>
+        {netPolicyCount != null && netPolicyCount > 0n ? (
+          <>
+            <p className="hint">Latest policies — click to load:</p>
+            <div className="chip-row">
+              {latestPolicyIds(netPolicyCount, 10).map((id) => (
+                <button key={id.toString()} type="button" className="secondary net-chip" onClick={() => void loadPolicy(id)}>
+                  #{id.toString()}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : netPolicyCount === 0n ? (
+          <p className="hint">No policies created yet.</p>
+        ) : (
+          <p className="hint">Latest policies unavailable — set the registry address below and check the RPC URL.</p>
+        )}
+      </section>
+
       </>)}
 
       <section aria-label="Connection inputs" id="console" className={showSettings ? "" : "settings-closed"}>

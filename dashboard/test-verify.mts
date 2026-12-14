@@ -25,7 +25,8 @@ import {
   ZK_PUBLIC_SIGNAL_ORDER,
 } from "./src/lib/verify";
 import { zkProofToVerifyArgs } from "./src/lib/zk";
-import { activityByDay, allowancePercent, capFleetIds, explorerTxUrl, humanAction, isNearCap, mergePolicyIds, merkleSteps, policyStatus } from "./src/lib/policy";
+import { activityByDay, allowancePercent, capFleetIds, explorerTxUrl, humanAction, isNearCap, latestPolicyIds, mergePolicyIds, merkleSteps, policyStatus } from "./src/lib/policy";
+import { chainForRpc, parseCapEther, validatePolicyDraft } from "./src/lib/wallet";
 import { generateGovernanceReport } from "./src/lib/report";
 import { computeAgentScoreLocal } from "./src/lib/score";
 import type { ComplianceReceiptV2, ReceiptExportEntry } from "./src/lib/types";
@@ -280,6 +281,19 @@ zkParseThrows("ZK parse rejects proof point >= BN254 prime", () =>
     registry: receipts[0]!.registry, receipts: entries, generatedAt: 1700000100,
   });
   check("governance report sections", md.includes("Horkos") && md.toLowerCase().includes("receipt") && md.includes(receipts[0]!.executedTxHash));
+}
+
+// --- Phase 6 wizard validators + network helpers ---
+{
+  const throws = (fn: () => unknown): boolean => { try { fn(); return false; } catch { return true; } };
+  check("parseCapEther parses decimals", parseCapEther("0.5") === 500000000000000000n && parseCapEther("0") === 0n);
+  check("parseCapEther rejects negative/garbage", throws(() => parseCapEther("-1")) && throws(() => parseCapEther("abc")) && throws(() => parseCapEther("")));
+  const okDraft = validatePolicyDraft({ agent: "0x1111111111111111111111111111111111111111", perTxEther: "0.1", perDayEther: "0.5", targetsText: "0x2222222222222222222222222222222222222222\n0x2222222222222222222222222222222222222222", expiryDays: "30" });
+  check("validatePolicyDraft dedupes targets", okDraft.targets.length === 1 && okDraft.maxPerTx === 100000000000000000n);
+  check("validatePolicyDraft rejects perDay<perTx", throws(() => validatePolicyDraft({ agent: okDraft.agent, perTxEther: "0.5", perDayEther: "0.1", targetsText: "0x2222222222222222222222222222222222222222", expiryDays: "30" })));
+  check("validatePolicyDraft rejects bad agent/empty targets/expiry bounds", throws(() => validatePolicyDraft({ agent: "0x0000000000000000000000000000000000000000", perTxEther: "0.1", perDayEther: "0.5", targetsText: "0x2222222222222222222222222222222222222222", expiryDays: "30" })) && throws(() => validatePolicyDraft({ agent: okDraft.agent, perTxEther: "0.1", perDayEther: "0.5", targetsText: "", expiryDays: "30" })) && throws(() => validatePolicyDraft({ agent: okDraft.agent, perTxEther: "0.1", perDayEther: "0.5", targetsText: "0x2222222222222222222222222222222222222222", expiryDays: "3651" })));
+  check("latestPolicyIds descending slice", latestPolicyIds(25n).join(",") === "25,24,23,22,21,20,19,18,17,16" && latestPolicyIds(3n).join(",") === "3,2,1" && latestPolicyIds(0n).length === 0);
+  check("chainForRpc anvil/sepolia", chainForRpc("http://127.0.0.1:8545").id === 31337 && chainForRpc("https://sepolia.base.org").id === 84532);
 }
 
 if (failures > 0) {
