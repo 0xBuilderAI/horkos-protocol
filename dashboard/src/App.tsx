@@ -84,7 +84,7 @@ function ApertureMark() {
     <svg className="brand-eye" width="38" height="38" viewBox="0 0 48 48" role="img" aria-label="Horkos mark">
       <circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" strokeWidth="1.3" opacity="0.45" />
       <path d="M7 24Q24 9 41 24Q24 39 7 24Z" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <circle cx="24" cy="24" r="5" fill="#c9a227" />
+      <circle cx="24" cy="24" r="5" fill="#e3b341" />
       <path d="M24 3v4M13 6.5l2 3.4M35 6.5l-2 3.4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" opacity="0.8" />
     </svg>
   );

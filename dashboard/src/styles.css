@@ -4,13 +4,13 @@
 :root {
   color-scheme: dark;
   font-family: "Inter", ui-sans-system, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --ink: #070d18;
-  --abyss: #0a1626;
-  --panel: rgba(13, 25, 44, 0.72);
-  --aegean: #1287a3;
-  --aegean-bright: #2fb9d6;
-  --gold: #c9a227;
-  --gold-soft: #e8cf8a;
+  --ink: #0b0d10;
+  --abyss: #10131a;
+  --panel: rgba(16, 19, 26, 0.72);
+  --aegean: #6d5cff;
+  --aegean-bright: #8ab4ff;
+  --gold: #e3b341;
+  --gold-soft: #f3d27a;
   --paper: #eef2f6;
   --mist: #9fb0c3;
   --faint: #64748c;
@@ -24,9 +24,9 @@ html { scroll-behavior: smooth; }
 body {
   margin: 0;
   background:
-    radial-gradient(1000px 520px at 12% -10%, rgba(18, 135, 163, 0.28), transparent 60%),
-    radial-gradient(760px 420px at 88% 4%, rgba(201, 162, 39, 0.1), transparent 55%),
-    linear-gradient(180deg, #070d18 0%, #0a1524 60%, #060b14 100%);
+    radial-gradient(1000px 520px at 12% -10%, rgba(109, 92, 255, 0.28), transparent 60%),
+    radial-gradient(760px 420px at 88% 4%, rgba(227, 179, 65, 0.1), transparent 55%),
+    linear-gradient(180deg, #0b0d10 0%, #0a1524 60%, #060b14 100%);
   min-height: 100vh;
 }
 ::selection { background: var(--gold); color: #231a02; }
@@ -44,7 +44,7 @@ body {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 18px 2px 16px; margin-bottom: 6px;
   border-bottom: 1px solid var(--line);
-  background: rgba(7, 13, 24, 0.78); backdrop-filter: blur(12px);
+  background: rgba(11, 13, 16, 0.78); backdrop-filter: blur(12px);
 }
 .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; }
 .brand-eye { color: var(--gold-soft); flex: none; }
@@ -75,8 +75,8 @@ section.hero {
   font-size: 14px; font-weight: 600; text-decoration: none; padding: 12px 22px; border-radius: 10px;
   transition: transform 0.15s, border-color 0.15s, background 0.15s; display: inline-block;
 }
-.btn-gold { background: var(--aegean); color: #eafcff; border: 1px solid rgba(47, 185, 214, 0.55); }
-.btn-gold:hover { transform: translateY(-1px); background: #1899b8; }
+.btn-gold { background: var(--aegean); color: #ffffff; border: 1px solid rgba(138, 180, 255, 0.55); }
+.btn-gold:hover { transform: translateY(-1px); background: #7a68ff; }
 .btn-ghost { border: 1px solid var(--line-strong); color: var(--paper); background: rgba(255,255,255,0.03); }
 .btn-ghost:hover { border-color: var(--gold); color: var(--gold-soft); }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
@@ -131,8 +131,8 @@ input:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visib
 }
 .zk-result { margin-top: 14px; }
 button {
-  cursor: pointer; font-weight: 600; color: #eafcff; border: 1px solid rgba(47,185,214,0.5);
-  background: linear-gradient(180deg, #1899b8, #0f6e86);
+  cursor: pointer; font-weight: 600; color: #ffffff; border: 1px solid rgba(138,180,255,0.5);
+  background: linear-gradient(180deg, #7a68ff, #0f6e86);
 }
 button:hover { filter: brightness(1.12); }
 button.secondary { background: rgba(255,255,255,0.04); color: var(--paper); border-color: var(--line-strong); }
@@ -150,9 +150,9 @@ code, .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo
 
 /* Gold = proven. The only gold in the interface besides the logo. */
 .badge { display: inline-block; padding: 2px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--line-strong); color: var(--mist); }
-.badge.ok { background: rgba(201,162,39,0.14); border-color: rgba(201,162,39,0.55); color: var(--gold-soft); }
+.badge.ok { background: rgba(227,179,65,0.14); border-color: rgba(227,179,65,0.55); color: var(--gold-soft); }
 .badge.bad { background: rgba(217,83,60,0.14); border-color: rgba(217,83,60,0.5); color: #f0a08e; }
-.badge.warn { background: rgba(47,185,214,0.12); border-color: rgba(47,185,214,0.45); color: #9fd9e8; }
+.badge.warn { background: rgba(138,180,255,0.12); border-color: rgba(138,180,255,0.45); color: #9fd9e8; }
 
 .error { color: #f3b8a6; background: rgba(217,83,60,0.1); border: 1px solid rgba(217,83,60,0.4); border-left: 3px solid #d9532c; border-radius: 10px; padding: 10px 14px; font-size: 13px; }
 
@@ -160,7 +160,7 @@ code, .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo
   border: 1.5px dashed rgba(255,255,255,0.22); border-radius: 14px; padding: 26px; text-align: center;
   color: var(--mist); font-size: 14px; margin-bottom: 12px; transition: border-color 0.2s, background 0.2s;
 }
-.dropzone.dragging { border-color: var(--aegean-bright); background: rgba(18,135,163,0.12); color: var(--paper); }
+.dropzone.dragging { border-color: var(--aegean-bright); background: rgba(109,92,255,0.12); color: var(--paper); }
 
 .bar-row { display: grid; grid-template-columns: 150px 1fr 90px; gap: 12px; align-items: center; font-size: 13px; margin: 8px 0; color: var(--mist); }
 .bar { background: rgba(255,255,255,0.08); border-radius: 999px; height: 8px; overflow: hidden; }
@@ -173,13 +173,13 @@ code, .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo
 .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin-top: 20px; position: relative; }
 .steps::before {
   content: ""; position: absolute; top: 13px; left: 6%; right: 6%; height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(201,162,39,0.55), transparent);
+  background: linear-gradient(90deg, transparent, rgba(227,179,65,0.55), transparent);
 }
 .step-card { padding: 0 20px; }
 .step-num {
   font-family: "Space Grotesk", sans-serif; font-size: 13px; font-weight: 700; color: var(--gold-soft);
   display: inline-flex; align-items: center; justify-content: center;
-  width: 27px; height: 27px; border-radius: 50%; border: 1px solid rgba(201,162,39,0.55);
+  width: 27px; height: 27px; border-radius: 50%; border: 1px solid rgba(227,179,65,0.55);
   background: var(--abyss); position: relative; z-index: 1; margin-bottom: 14px;
 }
 .step-card h3 { font-family: "Space Grotesk", sans-serif; font-size: 16px; font-weight: 600; color: var(--paper); margin: 0 0 8px; }
@@ -205,7 +205,7 @@ code, .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo
 .app-shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; align-items: start; }
 .sidebar {
   position: sticky; top: 0; height: 100vh; padding: 26px 20px;
-  border-right: 1px solid var(--line); background: rgba(7, 13, 24, 0.55);
+  border-right: 1px solid var(--line); background: rgba(11, 13, 16, 0.55);
   display: flex; flex-direction: column; gap: 34px;
 }
 .side-nav { display: flex; flex-direction: column; gap: 4px; }

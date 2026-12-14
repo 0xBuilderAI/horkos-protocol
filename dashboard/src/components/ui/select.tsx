@@ -35,7 +35,7 @@ const SelectContent = React.forwardRef<
       ref={ref}
       position={position}
       className={cn(
-        "relative z-50 max-h-72 min-w-[10rem] overflow-auto rounded-xl border border-white/12 bg-[#0d192c] p-1 shadow-2xl",
+        "relative z-50 max-h-72 min-w-[10rem] overflow-auto rounded-xl border border-white/12 bg-[#12161f] p-1 shadow-2xl",
         className,
       )}
       {...props}
