@@ -35,7 +35,7 @@ const SelectContent = React.forwardRef<
       ref={ref}
       position={position}
       className={cn(
-        "relative z-50 max-h-72 min-w-[10rem] overflow-auto rounded-xl border border-white/12 bg-[#12161f] p-1 shadow-2xl",
+        "relative z-50 max-h-72 min-w-[10rem] overflow-auto rounded-xl border border-[#e4dfd2] bg-white p-1 shadow-2xl",
         className,
       )}
       {...props}
@@ -62,7 +62,7 @@ const SelectItem = React.forwardRef<
   >
     <span className="absolute right-2 flex size-4 items-center justify-center">
       <SelectPrimitive.ItemIndicator>
-        <Check className="size-4 text-goldsoft" />
+        <Check className="size-4 text-mint" />
       </SelectPrimitive.ItemIndicator>
     </span>
     <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
