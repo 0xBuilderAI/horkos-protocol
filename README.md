@@ -240,6 +240,24 @@ Spec: `docs/superpowers/specs/2026-12-15-horkos-phase5-design.md` · Plan: `docs
 - **Phase 5 local E2E**: `npx tsx examples/phase5-e2e.ts` (see file header) → ETH-in swap
   executes → local prover proves → spend state chains twice → replay rejected → `PHASE5 E2E OK`.
 
+## Phase 6 — pre-deploy feature sprint
+
+Spec: `docs/superpowers/specs/2026-12-15-horkos-phase6-design.md` · Plan: `docs/superpowers/plans/2026-12-15-horkos-phase6.md`
+
+- **Policy-creation wizard** (dashboard Overview) — connect an injected wallet, set agent
+  session key, ETH caps, targets and expiry with field-level validation *before* any wallet
+  prompt, create the policy onchain, optional deposit, lands on `#/agent/<id>`.
+- **Network home** — protocol totals (policies / batches / receipts anchored) and the
+  latest-10 policies from chain reads, each degrading independently when unreadable.
+- **Near-cap alerts** — pipeline POSTs a `near_cap` JSON webhook when an agent crosses
+  85% (configurable) of its daily cap after anchoring, with per-policy cooldown;
+  failures never break anchoring (`HORKOS_ALERT_WEBHOOK_URL` etc. in `examples/pipeline.ts`).
+- **SDK quickstart** — `cd sdk && npm run quickstart` (Anvil + `forge build` artifacts):
+  deploys registry+anchor, creates a policy, executes one agent intent, prints the
+  dashboard deep link. No key literals (mnemonic-derived Anvil accounts).
+- Deploy-prep: `LICENSE` (MIT open-core, prover carve-out), `SECURITY.md`,
+  `CONTRIBUTING.md`, CI on every push/PR (`.github/workflows/ci.yml`).
+
 ## Layout
 
 | Path | What |
