@@ -8,7 +8,7 @@
  * Verify check no matter who served the file.
  *
  * Inputs can come from URL query params
- * (?registry=&anchor=&policyId=&rpc=&receipts=) or VITE_* env defaults.
+ * (?registry=&anchor=&policyId=&rpc=&receipts=&zkVerifier=) or VITE_* env defaults.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
@@ -24,6 +24,7 @@ import { complianceAnchorReadAbi, policyRegistryReadAbi } from "./lib/abi";
 import { computeAgentScoreLocal } from "./lib/score";
 import type { BatchView, PolicyView, ReceiptExport, ReceiptExportEntry } from "./lib/types";
 import { verifyReceiptLocal, type ReceiptVerification } from "./lib/verify";
+import { verifyZkProofOnchain, type ZkVerificationResult } from "./lib/zk";
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
@@ -36,6 +37,7 @@ function initialParams() {
     policyId: q.get("policyId") || env.VITE_POLICY_ID || "",
     rpc: q.get("rpc") || env.VITE_RPC_URL || baseSepolia.rpcUrls.default.http[0]!,
     receiptsUrl: q.get("receipts") || env.VITE_RECEIPTS_URL || "",
+    zkVerifier: q.get("zkVerifier") || env.VITE_ZK_VERIFIER || "",
   };
 }
 
@@ -44,8 +46,8 @@ function short(v: string | null | undefined, n = 10): string {
   return v.length > n * 2 + 1 ? `${v.slice(0, n)}…${v.slice(-6)}` : v;
 }
 
-function fmtTs(seconds: bigint | number): string {
-  const n = typeof seconds === "bigint" ? Number(seconds) : seconds;
+function fmtTs(seconds: bigint | number | string): string {
+  const n = Number(seconds);
   if (!n) return "—";
   return `${n} (${new Date(n * 1000).toISOString()})`;
 }
@@ -81,6 +83,12 @@ export default function App() {
   const [receiptsSource, setReceiptsSource] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const [verifications, setVerifications] = useState<Record<number, ReceiptVerification>>({});
+
+  const [zkVerifier, setZkVerifier] = useState(init.zkVerifier);
+  const [zkProofText, setZkProofText] = useState("");
+  const [zkDragging, setZkDragging] = useState(false);
+  const [zkResult, setZkResult] = useState<ZkVerificationResult | null>(null);
+  const [zkLoading, setZkLoading] = useState(false);
 
   const client = useMemo(
     () => createPublicClient({ chain: baseSepolia, transport: http(rpc || undefined) }),
@@ -229,6 +237,31 @@ export default function App() {
     setVerifications(next);
   }, [receiptExport]);
 
+  const verifyZkProof = useCallback(async () => {
+    setZkLoading(true);
+    setZkResult(null);
+    try {
+      // Read-only eth_call against ZKComplianceVerifier.verifyProof — the
+      // helper reports parse errors, onchain false, and RPC failures as
+      // distinct statuses (see lib/zk.ts). No wallet, no transaction.
+      setZkResult(await verifyZkProofOnchain({ client, verifierAddress: zkVerifier, proofText: zkProofText }));
+    } finally {
+      setZkLoading(false);
+    }
+  }, [client, zkVerifier, zkProofText]);
+
+  const loadZkProofFromFile = useCallback(async (file: File) => {
+    try {
+      setZkProofText(await file.text());
+      setZkResult(null);
+    } catch (err) {
+      setZkResult({
+        status: "parse-error",
+        reason: `Could not read dropped file: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  }, []);
+
   const score = useMemo(
     () => (receiptExport ? computeAgentScoreLocal(receiptExport.receipts) : null),
     [receiptExport],
@@ -285,7 +318,7 @@ export default function App() {
           </button>
         </div>
         <p className="hint">
-          Query params (?registry=&amp;anchor=&amp;policyId=&amp;rpc=&amp;receipts=) and VITE_* env vars
+          Query params (?registry=&amp;anchor=&amp;policyId=&amp;rpc=&amp;receipts=&amp;zkVerifier=) and VITE_* env vars
           provide the same defaults. RPC reads are view calls only.
         </p>
       </section>
@@ -436,6 +469,97 @@ export default function App() {
               </tbody>
             </table>
           </>
+        )}
+      </section>
+
+      <section aria-label="ZK Proofs">
+        <h2>ZK Proofs</h2>
+        <p className="hint">
+          Verify a Phase-4 ZK proof of compliance entirely read-only: the proof JSON is parsed and
+          validated locally, then checked with a view <code>eth_call</code> against{" "}
+          <code>ZKComplianceVerifier.verifyProof</code>. No wallet, no transaction, no proving in the
+          browser. Per spec D6, <code>nowTs</code> is the prover-asserted execution-time signal
+          (cross-checkable against the execution receipt&rsquo;s block timestamp) — attestation is
+          post-execution, so a stale-looking <code>nowTs</code> is shown, not used as a freshness gate here.
+        </p>
+        <div className="inputs">
+          <label>
+            ZKComplianceVerifier address
+            <input value={zkVerifier} onChange={(e) => { setZkVerifier(e.target.value); setZkResult(null); }} placeholder="0x… (?zkVerifier= / VITE_ZK_VERIFIER)" spellCheck={false} />
+          </label>
+        </div>
+        <label>
+          Proof JSON
+          <textarea
+            className="proof-input"
+            value={zkProofText}
+            onChange={(e) => { setZkProofText(e.target.value); setZkResult(null); }}
+            placeholder={'{"policyId":"1","asset":"0x…","nonce":"1","policyCommitment":"0x…","allowlistRoot":"0x…","intentHash":"0x…","nullifier":"0x…","spendStateBefore":"0x…","spendStateAfter":"0x…","nowTs":"…","proof":{"a":["…","…"],"b":[["…","…"],["…","…"]],"c":["…","…"]}}'}
+            spellCheck={false}
+          />
+        </label>
+        <div
+          className={zkDragging ? "dropzone dragging" : "dropzone"}
+          onDragOver={(e) => { e.preventDefault(); setZkDragging(true); }}
+          onDragLeave={() => setZkDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setZkDragging(false);
+            const f = e.dataTransfer.files[0];
+            if (f) void loadZkProofFromFile(f);
+          }}
+        >
+          Drop a proof JSON file here, or{" "}
+          <label style={{ display: "inline" }}>
+            <input
+              type="file"
+              accept="application/json,.json"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void loadZkProofFromFile(f);
+                e.target.value = "";
+              }}
+            />
+            <button type="button" className="secondary">choose a file</button>
+          </label>
+        </div>
+        <div className="row-actions">
+          <button type="button" onClick={() => void verifyZkProof()} disabled={zkLoading || !zkProofText.trim()}>
+            {zkLoading ? "Verifying…" : "Verify ZK proof"}
+          </button>
+        </div>
+        {zkResult && (
+          <div className="zk-result" aria-live="polite">
+            {zkResult.status === "valid" && (
+              <p><span className="badge ok">✓ Valid</span> <span className="hint">ZKComplianceVerifier.verifyProof returned true.</span></p>
+            )}
+            {zkResult.status === "invalid" && (
+              <p><span className="badge bad">✗ Invalid</span> <span className="hint">{zkResult.reason}</span></p>
+            )}
+            {zkResult.status === "parse-error" && (
+              <p><span className="badge bad">✗ Invalid proof JSON</span> <span className="hint">{zkResult.reason} (rejected locally — nothing was sent onchain.)</span></p>
+            )}
+            {zkResult.status === "rpc-error" && (
+              <p><span className="badge warn">⚠ RPC error</span> <span className="hint">{zkResult.reason}</span></p>
+            )}
+            {zkResult.status === "unconfigured" && (
+              <p><span className="badge warn">⚠ Verifier not configured</span> <span className="hint">{zkResult.reason}</span></p>
+            )}
+            {zkResult.status !== "parse-error" && zkResult.proof && (
+              <dl className="kv">
+                <div><dt>Policy ID</dt><dd className="mono">{zkResult.proof.policyId}</dd></div>
+                <div><dt>Asset</dt><dd className="mono">{zkResult.proof.asset}</dd></div>
+                <div><dt>Nonce</dt><dd className="mono">{zkResult.proof.nonce}</dd></div>
+                <div><dt>Nullifier</dt><dd className="mono">{zkResult.proof.nullifier}</dd></div>
+                <div><dt>Intent hash</dt><dd className="mono">{zkResult.proof.intentHash}</dd></div>
+                <div><dt>nowTs (execution time)</dt><dd>{fmtTs(zkResult.proof.nowTs)}</dd></div>
+                <div><dt>Spend-state transition</dt><dd className="mono">{zkResult.proof.spendStateBefore} → {zkResult.proof.spendStateAfter}</dd></div>
+                <div><dt>Policy commitment</dt><dd className="mono">{zkResult.proof.policyCommitment}</dd></div>
+                <div><dt>Allowlist root</dt><dd className="mono">{zkResult.proof.allowlistRoot}</dd></div>
+              </dl>
+            )}
+          </div>
         )}
       </section>
 

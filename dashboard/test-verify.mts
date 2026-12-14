@@ -13,7 +13,18 @@
  * recomputing the leaf from a tampered receipt (changed valueWei /
  * flipped valid) no longer folds to the root.
  */
-import { hashPairLocal, hashReceiptV2Local, verifyInclusionLocal, verifyReceiptLocal } from "./src/lib/verify";
+import {
+  assembleZkPublicSignals,
+  BN254_PRIME,
+  hashPairLocal,
+  hashReceiptV2Local,
+  parseZkProof,
+  parseZkProofJsonText,
+  verifyInclusionLocal,
+  verifyReceiptLocal,
+  ZK_PUBLIC_SIGNAL_ORDER,
+} from "./src/lib/verify";
+import { zkProofToVerifyArgs } from "./src/lib/zk";
 import { computeAgentScoreLocal } from "./src/lib/score";
 import type { ComplianceReceiptV2, ReceiptExportEntry } from "./src/lib/types";
 
@@ -108,6 +119,127 @@ const withInvalid = computeAgentScoreLocal([
   { receipt: { ...receipts[0]!, nonce: "99", valid: false }, status: "anchored" },
 ]);
 check(`invalid receipt caps score at 49 (got ${withInvalid.score})`, withInvalid.score === 49 && withInvalid.cappedAt49);
+
+// --- ZK proof of compliance (Phase 4): parse/validate + signal assembly ---
+// Distinct small values per field so a wrong signal order cannot pass.
+const zkBytes32 = (n: number) => ("0x" + n.toString(16).padStart(64, "0")) as `0x${string}`;
+const zkFixture = {
+  policyId: "7",
+  asset: "0x0000000000000000000000000000000000000000",
+  nonce: "42",
+  policyCommitment: zkBytes32(0x11),
+  allowlistRoot: zkBytes32(0x22),
+  intentHash: zkBytes32(0x33),
+  nullifier: zkBytes32(0x44),
+  spendStateBefore: zkBytes32(0x55),
+  spendStateAfter: zkBytes32(0x66),
+  nowTs: "1765804800",
+  proof: { a: ["1", "2"], b: [["3", "4"], ["5", "6"]], c: ["7", "8"] },
+};
+
+let zkParsed: ReturnType<typeof parseZkProof> | null = null;
+try {
+  zkParsed = parseZkProofJsonText(JSON.stringify(zkFixture));
+  check("ZK proof JSON (locked shape) parses", true);
+} catch (err) {
+  check(`ZK proof JSON (locked shape) parses (threw: ${String(err)})`, false);
+}
+if (zkParsed) {
+  check("ZK parsed fields normalized (policyId/asset/nonce/nowTs)", zkParsed.policyId === "7" && zkParsed.asset === zkFixture.asset && zkParsed.nonce === "42" && zkParsed.nowTs === "1765804800");
+  check(
+    "ZK public-signal order is the locked 9-signal list (D5)",
+    JSON.stringify(ZK_PUBLIC_SIGNAL_ORDER) ===
+      JSON.stringify(["policyCommitment", "allowlistRoot", "intentHashStruct", "nullifier", "spendStateBefore", "spendStateAfter", "nowTs", "asset", "nonce"]),
+  );
+  const signals = assembleZkPublicSignals(zkParsed);
+  const expectedSignals = [
+    BigInt(zkParsed.policyCommitment),
+    BigInt(zkParsed.allowlistRoot),
+    BigInt(zkParsed.intentHash), // intentHashStruct from JSON `intentHash`
+    BigInt(zkParsed.nullifier),
+    BigInt(zkParsed.spendStateBefore),
+    BigInt(zkParsed.spendStateAfter),
+    BigInt(zkParsed.nowTs),
+    BigInt(zkParsed.asset),
+    BigInt(zkParsed.nonce),
+  ];
+  check(
+    "ZK signal assembly matches locked order [commitment, root, intentHash, nullifier, before, after, nowTs, asset, nonce]",
+    signals.length === 9 && signals.every((s, i) => s === expectedSignals[i]),
+  );
+  const vargs = zkProofToVerifyArgs(zkParsed);
+  check(
+    "ZK verifyProof args map (policyId, asset, nonce, 6x bytes32, nowTs, a, b, c)",
+    vargs[0] === 7n &&
+      vargs[1] === zkParsed.asset &&
+      vargs[2] === 42n &&
+      vargs[3] === zkParsed.policyCommitment &&
+      vargs[4] === zkParsed.allowlistRoot &&
+      vargs[5] === zkParsed.intentHash &&
+      vargs[6] === zkParsed.nullifier &&
+      vargs[7] === zkParsed.spendStateBefore &&
+      vargs[8] === zkParsed.spendStateAfter &&
+      vargs[9] === 1765804800n &&
+      vargs[10][0] === 1n && vargs[10][1] === 2n &&
+      vargs[11][0]![0] === 3n && vargs[11][0]![1] === 4n && vargs[11][1]![0] === 5n && vargs[11][1]![1] === 6n &&
+      vargs[12][0] === 7n && vargs[12][1] === 8n,
+  );
+}
+
+function zkParseThrows(name: string, fn: () => unknown) {
+  try {
+    fn();
+    check(name, false);
+  } catch {
+    check(name, true);
+  }
+}
+const zkClone = () => JSON.parse(JSON.stringify(zkFixture)) as typeof zkFixture;
+
+zkParseThrows("ZK parse rejects non-JSON text", () => parseZkProofJsonText("{not json"));
+zkParseThrows("ZK parse rejects top-level array", () => parseZkProof([]));
+zkParseThrows("ZK parse rejects missing nullifier", () => {
+  const c = zkClone() as Record<string, unknown>;
+  delete c.nullifier;
+  return parseZkProof(c);
+});
+zkParseThrows("ZK parse rejects short bytes32 commitment", () =>
+  parseZkProof({ ...zkClone(), policyCommitment: "0x1234" }),
+);
+zkParseThrows("ZK parse rejects non-hex bytes32 (no 0x)", () =>
+  parseZkProof({ ...zkClone(), allowlistRoot: "22".repeat(32) }),
+);
+zkParseThrows("ZK parse rejects bad asset address", () =>
+  parseZkProof({ ...zkClone(), asset: "0x1234" }),
+);
+zkParseThrows("ZK parse rejects negative nonce", () =>
+  parseZkProof({ ...zkClone(), nonce: "-1" }),
+);
+zkParseThrows("ZK parse rejects float nowTs", () =>
+  parseZkProof({ ...zkClone(), nowTs: "1765804800.5" }),
+);
+zkParseThrows("ZK parse rejects proof.a with 3 points", () =>
+  parseZkProof({ ...zkClone(), proof: { ...zkFixture.proof, a: ["1", "2", "3"] } }),
+);
+zkParseThrows("ZK parse rejects proof.b with 1 row", () =>
+  parseZkProof({ ...zkClone(), proof: { ...zkFixture.proof, b: [["3", "4"]] } }),
+);
+// Tampered proof points must be rejected at parse, before any RPC call.
+zkParseThrows("ZK parse rejects tampered proof point (hex string)", () =>
+  parseZkProof({ ...zkClone(), proof: { ...zkFixture.proof, a: ["0x01", "2"] } }),
+);
+zkParseThrows("ZK parse rejects tampered proof point (non-decimal chars)", () =>
+  parseZkProof({ ...zkClone(), proof: { ...zkFixture.proof, a: ["12a3", "2"] } }),
+);
+zkParseThrows("ZK parse rejects tampered proof point (number, not string)", () =>
+  parseZkProof({ ...zkClone(), proof: { ...zkFixture.proof, c: [7, "8"] } }),
+);
+zkParseThrows("ZK parse rejects tampered proof point (empty string)", () =>
+  parseZkProof({ ...zkClone(), proof: { ...zkFixture.proof, b: [["3", ""], ["5", "6"]] } }),
+);
+zkParseThrows("ZK parse rejects proof point >= BN254 prime", () =>
+  parseZkProof({ ...zkClone(), proof: { ...zkFixture.proof, a: [BN254_PRIME.toString(), "2"] } }),
+);
 
 if (failures > 0) {
   // Throwing (rather than process.exit) keeps this file free of Node types

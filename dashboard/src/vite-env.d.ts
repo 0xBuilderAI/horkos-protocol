@@ -6,6 +6,7 @@ interface ImportMetaEnv {
   readonly VITE_POLICY_ID?: string;
   readonly VITE_RPC_URL?: string;
   readonly VITE_RECEIPTS_URL?: string;
+  readonly VITE_ZK_VERIFIER?: string;
 }
 
 interface ImportMeta {
