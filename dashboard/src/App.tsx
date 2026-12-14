@@ -28,6 +28,12 @@ import { computeAgentScoreLocal } from "./lib/score";
 import type { BatchView, PolicyView, ReceiptExport, ReceiptExportEntry } from "./lib/types";
 import { verifyReceiptLocal, type ReceiptVerification } from "./lib/verify";
 import { verifyZkProofOnchain, type ZkVerificationResult } from "./lib/zk";
+import { Badge } from "./components/ui/badge";
+import { Button } from "./components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "./components/ui/dialog";
+import { Input } from "./components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
+import { Skeleton } from "./components/ui/skeleton";
 import {
   activityByDay, allowancePercent, capFleetIds, chainName, expiryTimestampFromDays, explorerAddressUrl, explorerTxUrl,
   humanAction, isNearCap, latestPolicyIds, mergePolicyIds, merkleSteps, moduleReadAbi, policyIdsFromReceipts,
@@ -729,9 +735,9 @@ export default function App() {
               </p>
             ) : (
               <div className="row-actions">
-                <button type="button" onClick={() => void connectWallet()} disabled={wizardBusy}>
+                <Button type="button" onClick={() => void connectWallet()} disabled={wizardBusy}>
                   {walletAddress ? `Connected ${short(walletAddress)}` : "Connect wallet"}
-                </button>
+                </Button>
                 {walletAddress && (
                   <span className="hint">
                     {walletChainId != null ? `chain ${walletChainId}` : "connected"}
@@ -779,9 +785,9 @@ export default function App() {
               <p className="error">{wizardDraftError}</p>
             )}
             <div className="row-actions">
-              <button type="button" onClick={() => void createPolicyWizard()} disabled={wizardBusy || !walletAddress || wizardDraftError != null}>
+              <Button type="button" onClick={() => void createPolicyWizard()} disabled={wizardBusy || !walletAddress || wizardDraftError != null}>
                 {wizardBusy ? "Working…" : "Create policy"}
-              </button>
+              </Button>
               {!walletAddress && <span className="hint">Connect a wallet to enable creation.</span>}
               {walletAddress && wizardDraftError != null && <span className="hint">Fix the highlighted field above to enable creation.</span>}
             </div>
@@ -835,19 +841,19 @@ export default function App() {
         <div className="inputs">
           <label>
             PolicyRegistry address
-            <input value={registry} onChange={(e) => setRegistry(e.target.value)} placeholder="0x…" spellCheck={false} />
+            <Input value={registry} onChange={(e) => setRegistry(e.target.value)} placeholder="0x…" spellCheck={false} />
           </label>
           <label>
             ComplianceAnchor address
-            <input value={anchor} onChange={(e) => setAnchor(e.target.value)} placeholder="0x…" spellCheck={false} />
+            <Input value={anchor} onChange={(e) => setAnchor(e.target.value)} placeholder="0x…" spellCheck={false} />
           </label>
           <label>
             Policy ID
-            <input value={policyId} onChange={(e) => setPolicyId(e.target.value)} placeholder="0" inputMode="numeric" spellCheck={false} />
+            <Input value={policyId} onChange={(e) => setPolicyId(e.target.value)} placeholder="0" inputMode="numeric" spellCheck={false} />
           </label>
           <label>
             RPC URL
-            <input value={rpc} onChange={(e) => setRpc(e.target.value)} spellCheck={false} />
+            <Input value={rpc} onChange={(e) => setRpc(e.target.value)} spellCheck={false} />
           </label>
           <label>
             Receipts export URL
@@ -860,9 +866,9 @@ export default function App() {
           </label>
         </div>
         <div className="row-actions">
-          <button type="button" onClick={() => void loadPolicy()} disabled={policyLoading}>
+          <Button type="button" onClick={() => void loadPolicy()} disabled={policyLoading}>
             Load policy
-          </button>
+          </Button>
           <button type="button" className="secondary" onClick={() => void loadBatches()}>
             Load batches
           </button>
@@ -882,7 +888,7 @@ export default function App() {
         <div className="lookup-row">
           <label>
             Find policies by owner or agent address
-            <input value={lookupAddr} onChange={(e) => setLookupAddr(e.target.value)} placeholder="0x…" spellCheck={false} />
+            <Input value={lookupAddr} onChange={(e) => setLookupAddr(e.target.value)} placeholder="0x…" spellCheck={false} />
           </label>
           <button type="button" className="secondary" onClick={() => void lookupPortfolio()} disabled={lookupLoading}>
             {lookupLoading ? "Searching…" : "Find policies"}
@@ -905,9 +911,9 @@ export default function App() {
 
         {policyLoading && !policy && (
           <>
-            <div className="skeleton" />
-            <div className="skeleton" style={{ width: "70%" }} />
-            <div className="skeleton" style={{ width: "45%" }} />
+            <Skeleton className="h-3.5 w-full" />
+            <Skeleton className="h-3.5 w-[70%]" />
+            <Skeleton className="h-3.5 w-[45%]" />
           </>
         )}
         {!policy && !policyLoading && (
@@ -922,9 +928,9 @@ export default function App() {
                   remaining today · {pctUsed.toFixed(pctUsed >= 10 ? 0 : 1)}% of the daily cap used
                 </div>
               </div>
-              <span className={`badge ${policy.revoked ? "bad" : policyExpired ? "warn" : "ok"}`}>
+              <Badge variant={policy.revoked ? "destructive" : policyExpired ? "secondary" : "default"}>
                 {policy.revoked ? "revoked" : policyExpired ? "expired" : "active"}
-              </span>
+              </Badge>
             </div>
             <div className={`gauge${pctUsed >= 85 ? " hot" : ""}`}>
               <div style={{ width: `${pctUsed}%` }} />
@@ -1150,13 +1156,18 @@ export default function App() {
               </label>
               <label>
                 Status
-                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-                  <option value="all">All statuses</option>
-                  <option value="anchored">Anchored</option>
-                  <option value="anchoring">Anchoring</option>
-                  <option value="pending">Pending</option>
-                  <option value="orphaned">Orphaned</option>
-                </select>
+                <Select value={statusFilter} onValueChange={setStatusFilter}>
+                  <SelectTrigger aria-label="Status">
+                    <SelectValue placeholder="All statuses" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All statuses</SelectItem>
+                    <SelectItem value="anchored">Anchored</SelectItem>
+                    <SelectItem value="anchoring">Anchoring</SelectItem>
+                    <SelectItem value="pending">Pending</SelectItem>
+                    <SelectItem value="orphaned">Orphaned</SelectItem>
+                  </SelectContent>
+                </Select>
               </label>
               <label>
                 Token or target
@@ -1248,9 +1259,9 @@ export default function App() {
           </label>
         </div>
         <div className="row-actions">
-          <button type="button" onClick={() => void verifyZkProof()} disabled={zkLoading || !zkProofText.trim()}>
+          <Button type="button" onClick={() => void verifyZkProof()} disabled={zkLoading || !zkProofText.trim()}>
             {zkLoading ? "Verifying…" : "Verify ZK proof"}
-          </button>
+          </Button>
         </div>
         {zkResult && (
           <div className="zk-result" aria-live="polite">
@@ -1352,12 +1363,14 @@ export default function App() {
           recomputes, it does not attest.
         </p>
       </footer>
-      {selectedEntry && selectedIdx != null && (
-        <div className="drawer-backdrop" onClick={() => setSelectedIdx(null)}>
-          <aside className="drawer" onClick={(e) => e.stopPropagation()} aria-label="Receipt details">
+      <Dialog open={selectedEntry != null} onOpenChange={(o) => { if (!o) setSelectedIdx(null); }}>
+        {selectedEntry && selectedIdx != null && (
+          <DialogContent className="drawer-panel" closeIcon={false} aria-describedby={undefined}>
             <div className="close-row">
-              <h3>{humanAction(selectedEntry.receipt)}</h3>
-              <button type="button" className="secondary" onClick={() => setSelectedIdx(null)}>Close</button>
+              <DialogTitle>{humanAction(selectedEntry.receipt)}</DialogTitle>
+              <DialogClose asChild>
+                <button type="button" className="secondary">Close</button>
+              </DialogClose>
             </div>
             <dl className="kv">
               <div><dt>Status</dt><dd><span className={`badge ${selectedEntry.status === "anchored" ? "ok" : selectedEntry.status === "orphaned" ? "bad" : "warn"}`}>{selectedEntry.status}</span></dd></div>
@@ -1410,9 +1423,10 @@ export default function App() {
               </div>
             )}
             <p className="hint">Anchored proves this receipt existed at anchor time. For a zero-knowledge attestation of the same intent, use the Verify ZK panel with its intent hash.</p>
-          </aside>
-        </div>
-      )}
+                    </DialogContent>
+        )}
+      </Dialog>
+
     </main>
     </div>
   );

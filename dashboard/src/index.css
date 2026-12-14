@@ -1,0 +1,38 @@
+@import "tailwindcss";
+
+/* Horkos design tokens (Tailwind v4 theme) — abyss navy, Aegean teal, signal gold. */
+@theme {
+  --color-abyss: #070d18;
+  --color-deep: #0a1626;
+  --color-aegean: #1287a3;
+  --color-aegean-bright: #2fb9d6;
+  --color-gold: #c9a227;
+  --color-goldsoft: #e8cf8a;
+  --color-paper: #eef2f6;
+  --color-mist: #9fb0c3;
+  --color-faint: #64748c;
+  --font-display: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  --background: #070d18;
+  --foreground: #eef2f6;
+  --card: #0d192c;
+  --card-foreground: #eef2f6;
+  --primary: #1287a3;
+  --primary-foreground: #eafcff;
+  --secondary: #16283f;
+  --secondary-foreground: #eef2f6;
+  --muted: #16283f;
+  --muted-foreground: #9fb0c3;
+  --accent: #1b3252;
+  --accent-foreground: #eef2f6;
+  --destructive: #d9532c;
+  --destructive-foreground: #fff1ec;
+  --border: rgba(255, 255, 255, 0.1);
+  --input: rgba(255, 255, 255, 0.12);
+  --ring: #2fb9d6;
+  --radius: 0.75rem;
+}
