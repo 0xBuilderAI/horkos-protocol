@@ -1,0 +1,482 @@
+/**
+ * App.tsx — Horkos public agent-account dashboard (spec §5.4).
+ *
+ * Read-only by design: no wallet connection, no backend calls except
+ * view RPC reads and fetching the receipts export URL. Receipt inclusion
+ * is verified entirely in the browser (see lib/verify.ts) — the receipts
+ * file is treated as fully untrusted, so a tampered receipt fails its
+ * Verify check no matter who served the file.
+ *
+ * Inputs can come from URL query params
+ * (?registry=&anchor=&policyId=&rpc=&receipts=) or VITE_* env defaults.
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  createPublicClient,
+  formatEther,
+  http,
+  isAddress,
+  type Address,
+  type Hex,
+} from "viem";
+import { baseSepolia } from "viem/chains";
+import { complianceAnchorReadAbi, policyRegistryReadAbi } from "./lib/abi";
+import { computeAgentScoreLocal } from "./lib/score";
+import type { BatchView, PolicyView, ReceiptExport, ReceiptExportEntry } from "./lib/types";
+import { verifyReceiptLocal, type ReceiptVerification } from "./lib/verify";
+
+const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
+
+function initialParams() {
+  const q = new URLSearchParams(window.location.search);
+  const env = import.meta.env;
+  return {
+    registry: q.get("registry") || env.VITE_REGISTRY_ADDRESS || "",
+    anchor: q.get("anchor") || env.VITE_ANCHOR_ADDRESS || "",
+    policyId: q.get("policyId") || env.VITE_POLICY_ID || "",
+    rpc: q.get("rpc") || env.VITE_RPC_URL || baseSepolia.rpcUrls.default.http[0]!,
+    receiptsUrl: q.get("receipts") || env.VITE_RECEIPTS_URL || "",
+  };
+}
+
+function short(v: string | null | undefined, n = 10): string {
+  if (!v) return "—";
+  return v.length > n * 2 + 1 ? `${v.slice(0, n)}…${v.slice(-6)}` : v;
+}
+
+function fmtTs(seconds: bigint | number): string {
+  const n = typeof seconds === "bigint" ? Number(seconds) : seconds;
+  if (!n) return "—";
+  return `${n} (${new Date(n * 1000).toISOString()})`;
+}
+
+function isReceiptExport(v: unknown): v is ReceiptExport {
+  if (typeof v !== "object" || v === null) return false;
+  const c = v as { version?: unknown; receipts?: unknown };
+  return c.version === 2 && Array.isArray(c.receipts);
+}
+
+export default function App() {
+  const [init] = useState(initialParams);
+  const [registry, setRegistry] = useState(init.registry);
+  const [anchor, setAnchor] = useState(init.anchor);
+  const [policyId, setPolicyId] = useState(init.policyId);
+  const [rpc, setRpc] = useState(init.rpc);
+  const [receiptsUrl, setReceiptsUrl] = useState(init.receiptsUrl);
+
+  const [policy, setPolicy] = useState<PolicyView | null>(null);
+  const [modules, setModules] = useState<Address[] | null>(null);
+  const [spentWindow, setSpentWindow] = useState<bigint | null>(null);
+  const [remaining, setRemaining] = useState<bigint | null>(null);
+  const [policyBalance, setPolicyBalance] = useState<bigint | null>(null);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const [policyLoading, setPolicyLoading] = useState(false);
+
+  const [batches, setBatches] = useState<BatchView[]>([]);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [totalAnchored, setTotalAnchored] = useState<bigint | null>(null);
+
+  const [receiptExport, setReceiptExport] = useState<ReceiptExport | null>(null);
+  const [receiptsError, setReceiptsError] = useState<string | null>(null);
+  const [receiptsSource, setReceiptsSource] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [verifications, setVerifications] = useState<Record<number, ReceiptVerification>>({});
+
+  const client = useMemo(
+    () => createPublicClient({ chain: baseSepolia, transport: http(rpc || undefined) }),
+    [rpc],
+  );
+
+  const loadPolicy = useCallback(async () => {
+    setPolicy(null);
+    setPolicyError(null);
+    if (!isAddress(registry)) {
+      setPolicyError("Enter a valid PolicyRegistry address to load policy state.");
+      return;
+    }
+    let id: bigint;
+    try {
+      id = BigInt(policyId || "0");
+    } catch {
+      setPolicyError("Policy ID must be a non-negative integer.");
+      return;
+    }
+    setPolicyLoading(true);
+    try {
+      const [p, spent, rem, bal] = await Promise.all([
+        client.readContract({ address: registry, abi: policyRegistryReadAbi, functionName: "getPolicy", args: [id] }),
+        client.readContract({ address: registry, abi: policyRegistryReadAbi, functionName: "spentInCurrentWindow", args: [id] }),
+        client.readContract({ address: registry, abi: policyRegistryReadAbi, functionName: "remainingDailyAllowance", args: [id] }),
+        client.readContract({ address: registry, abi: policyRegistryReadAbi, functionName: "policyBalance", args: [id] }),
+      ]);
+      setPolicy(p as PolicyView);
+      setSpentWindow(spent);
+      setRemaining(rem);
+      setPolicyBalance(bal);
+      // Modules list is best-effort ("if readable" per spec §5.4).
+      try {
+        const mods = await client.readContract({
+          address: registry,
+          abi: policyRegistryReadAbi,
+          functionName: "getPolicyModules",
+          args: [id],
+        });
+        setModules([...mods]);
+      } catch {
+        setModules(null);
+      }
+    } catch (err) {
+      setPolicyError(`Policy read failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
+    } finally {
+      setPolicyLoading(false);
+    }
+  }, [client, registry, policyId]);
+
+  const loadBatches = useCallback(async () => {
+    setBatchError(null);
+    setBatches([]);
+    if (!isAddress(anchor)) {
+      setBatchError("Enter a valid ComplianceAnchor address to load batches.");
+      return;
+    }
+    try {
+      const count = await client.readContract({
+        address: anchor,
+        abi: complianceAnchorReadAbi,
+        functionName: "batchCount",
+      });
+      try {
+        setTotalAnchored(
+          await client.readContract({ address: anchor, abi: complianceAnchorReadAbi, functionName: "totalReceiptsAnchored" }),
+        );
+      } catch {
+        setTotalAnchored(null);
+      }
+      const out: BatchView[] = [];
+      for (let i = 0n; i < count; i++) {
+        const b = await client.readContract({
+          address: anchor,
+          abi: complianceAnchorReadAbi,
+          functionName: "getBatch",
+          args: [i],
+        });
+        out.push({ batchIndex: i, ...(b as Omit<BatchView, "batchIndex">) });
+      }
+      setBatches(out.reverse());
+    } catch (err) {
+      setBatchError(`Batch read failed: ${err instanceof Error ? err.message.split("\n")[0] : String(err)}`);
+    }
+  }, [client, anchor]);
+
+  const acceptExport = useCallback((data: unknown, source: string) => {
+    if (!isReceiptExport(data)) {
+      setReceiptsError("Not a v2 ReceiptExport (expected {version: 2, receipts: [...]}).");
+      setReceiptExport(null);
+      return;
+    }
+    setReceiptsError(null);
+    setReceiptExport(data);
+    setReceiptsSource(source);
+    setVerifications({});
+  }, []);
+
+  const loadReceiptsFromUrl = useCallback(async () => {
+    if (!receiptsUrl) return;
+    try {
+      const res = await fetch(receiptsUrl);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      acceptExport(await res.json(), receiptsUrl);
+    } catch (err) {
+      setReceiptsError(`Could not load receipts export: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [receiptsUrl, acceptExport]);
+
+  const loadReceiptsFromFile = useCallback(
+    async (file: File) => {
+      try {
+        acceptExport(JSON.parse(await file.text()), `file: ${file.name}`);
+      } catch (err) {
+        setReceiptsError(`Could not parse dropped file as JSON: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [acceptExport],
+  );
+
+  // Initial loads from env/query defaults.
+  useEffect(() => {
+    if (init.registry && init.policyId) void loadPolicy();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (init.anchor) void loadBatches();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (init.receiptsUrl) void loadReceiptsFromUrl();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const verifyEntry = useCallback((index: number, entry: ReceiptExportEntry) => {
+    setVerifications((prev) => ({ ...prev, [index]: verifyReceiptLocal(entry) }));
+  }, []);
+
+  const verifyAll = useCallback(() => {
+    if (!receiptExport) return;
+    const next: Record<number, ReceiptVerification> = {};
+    receiptExport.receipts.forEach((entry, i) => {
+      next[i] = verifyReceiptLocal(entry);
+    });
+    setVerifications(next);
+  }, [receiptExport]);
+
+  const score = useMemo(
+    () => (receiptExport ? computeAgentScoreLocal(receiptExport.receipts) : null),
+    [receiptExport],
+  );
+
+  return (
+    <main>
+      <header>
+        <h1>Horkos — Public Agent Account</h1>
+        <p>
+          Read-only audit view for one agent policy. Receipt inclusion proofs are recomputed
+          entirely in your browser from the receipt fields — this page never asks you to trust
+          the receipts file or any server. No wallet connection.
+        </p>
+      </header>
+
+      <section aria-label="Connection inputs">
+        <div className="inputs">
+          <label>
+            PolicyRegistry address
+            <input value={registry} onChange={(e) => setRegistry(e.target.value)} placeholder="0x…" spellCheck={false} />
+          </label>
+          <label>
+            ComplianceAnchor address
+            <input value={anchor} onChange={(e) => setAnchor(e.target.value)} placeholder="0x…" spellCheck={false} />
+          </label>
+          <label>
+            Policy ID
+            <input value={policyId} onChange={(e) => setPolicyId(e.target.value)} placeholder="0" inputMode="numeric" spellCheck={false} />
+          </label>
+          <label>
+            RPC URL
+            <input value={rpc} onChange={(e) => setRpc(e.target.value)} spellCheck={false} />
+          </label>
+          <label>
+            Receipts export URL
+            <input
+              value={receiptsUrl}
+              onChange={(e) => setReceiptsUrl(e.target.value)}
+              placeholder="https://…/receipts-export.json"
+              spellCheck={false}
+            />
+          </label>
+        </div>
+        <div className="row-actions">
+          <button type="button" onClick={() => void loadPolicy()} disabled={policyLoading}>
+            Load policy
+          </button>
+          <button type="button" className="secondary" onClick={() => void loadBatches()}>
+            Load batches
+          </button>
+          <button type="button" className="secondary" onClick={() => void loadReceiptsFromUrl()} disabled={!receiptsUrl}>
+            Load receipts from URL
+          </button>
+        </div>
+        <p className="hint">
+          Query params (?registry=&amp;anchor=&amp;policyId=&amp;rpc=&amp;receipts=) and VITE_* env vars
+          provide the same defaults. RPC reads are view calls only.
+        </p>
+      </section>
+
+      <section aria-label="Policy">
+        <h2>Policy</h2>
+        <p className="hint">Live state read from the PolicyRegistry contract.</p>
+        {policyError && <p className="error">{policyError}</p>}
+        {!policy && !policyError && <p className="hint">No policy loaded yet — set the registry address and policy ID, then “Load policy”.</p>}
+        {policy && (
+          <dl className="kv">
+            <div><dt>Owner</dt><dd className="mono">{policy.owner}</dd></div>
+            <div><dt>Agent (session key)</dt><dd className="mono">{policy.agent}</dd></div>
+            <div><dt>Max spend per tx</dt><dd>{policy.maxSpendPerTx.toString()} wei ({formatEther(policy.maxSpendPerTx)} ETH)</dd></div>
+            <div><dt>Max spend per day</dt><dd>{policy.maxSpendPerDay.toString()} wei ({formatEther(policy.maxSpendPerDay)} ETH)</dd></div>
+            <div><dt>Expiry</dt><dd>{fmtTs(policy.expiryTimestamp)}</dd></div>
+            <div><dt>Revoked</dt><dd>{policy.revoked ? <span className="badge bad">revoked</span> : <span className="badge ok">active</span>}</dd></div>
+            <div><dt>Spent in current window</dt><dd>{spentWindow?.toString() ?? policy.spentInWindow.toString()} wei</dd></div>
+            <div><dt>Remaining daily allowance</dt><dd>{remaining?.toString() ?? "—"} wei</dd></div>
+            <div><dt>Policy balance (registry)</dt><dd>{policyBalance?.toString() ?? "—"} wei ({policyBalance != null ? `${formatEther(policyBalance)} ETH` : "—"})</dd></div>
+            <div><dt>Window start</dt><dd>{fmtTs(policy.windowStart)}</dd></div>
+            <div>
+              <dt>Attached modules</dt>
+              <dd>{modules == null ? "not readable" : modules.length === 0 ? "none" : modules.map((m) => <span key={m} className="mono">{m}<br /></span>)}</dd>
+            </div>
+          </dl>
+        )}
+      </section>
+
+      <section aria-label="Score">
+        <h2>Score</h2>
+        <p className="hint">
+          Recomputed locally from the loaded receipts (orphaned entries excluded): up to 50 pts
+          volume (5/valid receipt), 30 pts diversity (10/distinct target), 20 pts value moved;
+          any invalid receipt caps the score at 49.
+        </p>
+        {!score ? (
+          <p className="hint">Load a receipts export to compute the score.</p>
+        ) : (
+          <>
+            <div>
+              <span className="score-big">{score.score}</span> / 100
+              {score.cappedAt49 && <span className="badge warn"> capped at 49 — invalid receipt present</span>}
+            </div>
+            <div className="bar-row"><span>Volume</span><div className="bar"><div style={{ width: `${(score.volumePoints / 50) * 100}%` }} /></div><span>{score.volumePoints} / 50</span></div>
+            <div className="bar-row"><span>Diversity</span><div className="bar"><div style={{ width: `${(score.diversityPoints / 30) * 100}%` }} /></div><span>{score.diversityPoints} / 30</span></div>
+            <div className="bar-row"><span>Value moved</span><div className="bar"><div style={{ width: `${(score.valuePoints / 20) * 100}%` }} /></div><span>{score.valuePoints} / 20</span></div>
+            <p className="hint">
+              Valid receipts: {score.validCount} · Invalid: {score.invalidCount} · Distinct targets:{" "}
+              {score.distinctTargets} · Total valid value: {score.totalValueWei} wei ({formatEther(BigInt(score.totalValueWei))} ETH)
+            </p>
+          </>
+        )}
+      </section>
+
+      <section aria-label="Receipts">
+        <h2>Receipts</h2>
+        <p className="hint">
+          Loaded from a URL or a dropped export file — treated as untrusted. “Verify inclusion”
+          rebuilds each leaf hash from the receipt fields locally and folds it through the proof
+          to the batch root (sorted-pair keccak, as in ComplianceAnchor.verifyInclusion).
+        </p>
+        <div
+          className={dragging ? "dropzone dragging" : "dropzone"}
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            const f = e.dataTransfer.files[0];
+            if (f) void loadReceiptsFromFile(f);
+          }}
+        >
+          Drop a <code>receipts-export.json</code> file here, or{" "}
+          <label style={{ display: "inline" }}>
+            <input
+              type="file"
+              accept="application/json,.json"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void loadReceiptsFromFile(f);
+                e.target.value = "";
+              }}
+            />
+            <button type="button" className="secondary">choose a file</button>
+          </label>
+        </div>
+        {receiptsError && <p className="error">{receiptsError}</p>}
+        {receiptExport && (
+          <>
+            <p className="hint">
+              Source: <span className="mono">{receiptsSource}</span> · {receiptExport.receipts.length} receipt(s) ·
+              version {receiptExport.version}
+            </p>
+            <div className="row-actions">
+              <button type="button" onClick={verifyAll}>Verify all inclusions</button>
+            </div>
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th><th>Receipt</th><th>Batch</th><th>Status</th><th>Valid</th><th>Inclusion</th>
+                </tr>
+              </thead>
+              <tbody>
+                {receiptExport.receipts.map((entry, i) => {
+                  const r = entry.receipt;
+                  const v = verifications[i];
+                  const hasToken = r.tokenIn !== ZERO_ADDRESS || r.tokenAmount !== "0" || r.tokenOut !== ZERO_ADDRESS;
+                  return (
+                    <tr key={`${r.executedTxHash}-${r.nonce}-${i}`}>
+                      <td>{i}</td>
+                      <td>
+                        <div>policy <span className="mono">{r.policyId}</span> · nonce <span className="mono">{r.nonce}</span></div>
+                        <div>target <span className="mono">{short(r.targetContract)}</span> · selector <span className="mono">{r.functionSelector}</span></div>
+                        <div>value <span className="mono">{r.valueWei}</span> wei · tx <span className="mono">{short(r.executedTxHash)}</span></div>
+                        {hasToken && (
+                          <div>token <span className="mono">{short(r.tokenIn)}</span> amount <span className="mono">{r.tokenAmount}</span> → <span className="mono">{short(r.tokenOut)}</span></div>
+                        )}
+                        <div className="hint">block {r.blockNumber} · chain {r.chainId} · {fmtTs(r.timestamp)}</div>
+                      </td>
+                      <td>
+                        {entry.batchIndex != null ? `#${entry.batchIndex}` : "—"}
+                        <div className="mono">{short(entry.batchRoot)}</div>
+                        <div className="hint">leaf {entry.leafIndex ?? "—"} · proof {entry.proof?.length ?? 0}</div>
+                      </td>
+                      <td><span className={`badge ${entry.status === "anchored" ? "ok" : entry.status === "orphaned" ? "bad" : "warn"}`}>{entry.status}</span></td>
+                      <td>{r.valid ? <span className="badge ok">valid</span> : <span className="badge bad">invalid</span>}</td>
+                      <td>
+                        <button type="button" className="secondary" onClick={() => verifyEntry(i, entry)}>
+                          Verify inclusion
+                        </button>
+                        {v && (
+                          <div style={{ marginTop: 6 }}>
+                            {v.ok ? (
+                              <span className="badge ok">✓ verified locally</span>
+                            ) : (
+                              <span className="badge bad">✗ failed</span>
+                            )}
+                            {v.leaf && <div className="mono">leaf {short(v.leaf)}</div>}
+                            {!v.ok && <div className="hint">{v.reason}</div>}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </>
+        )}
+      </section>
+
+      <section aria-label="Batches">
+        <h2>Batches</h2>
+        <p className="hint">
+          Anchored Merkle batches read from the ComplianceAnchor contract
+          {totalAnchored != null ? ` · ${totalAnchored.toString()} receipt(s) anchored in total` : ""}.
+          Compare a receipt&rsquo;s batch root above against these onchain roots.
+        </p>
+        {batchError && <p className="error">{batchError}</p>}
+        {!batchError && batches.length === 0 && <p className="hint">No batches loaded.</p>}
+        {batches.length > 0 && (
+          <table>
+            <thead>
+              <tr><th>Batch</th><th>Root</th><th>Receipts</th><th>First index</th><th>Submitter</th><th>Timestamp</th></tr>
+            </thead>
+            <tbody>
+              {batches.map((b) => (
+                <tr key={b.batchIndex.toString()}>
+                  <td>#{b.batchIndex.toString()}</td>
+                  <td className="mono">{b.root as Hex}</td>
+                  <td>{b.receiptCount.toString()}</td>
+                  <td>{b.firstReceiptIndex.toString()}</td>
+                  <td className="mono">{short(b.submitter)}</td>
+                  <td>{fmtTs(b.timestamp)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
+
+      <footer>
+        <p className="hint">
+          Verification is client-side only: the page stays correct with the receipts service
+          fully untrusted. Anchoring proves a receipt existed at anchor time; validity still
+          rests on the receipt&rsquo;s own fields (see the SDK verifier) — this dashboard
+          recomputes, it does not attest.
+        </p>
+      </footer>
+    </main>
+  );
+}

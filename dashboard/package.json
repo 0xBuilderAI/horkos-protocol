@@ -1,0 +1,26 @@
+{
+  "name": "horkos-dashboard",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Horkos public read-only dashboard — verifies receipt inclusion client-side, no wallet, no backend",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test-verify": "tsx test-verify.mts"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "viem": "^2.21.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "tsx": "^4.16.0",
+    "typescript": "^5.5.0",
+    "vite": "^5.4.0"
+  }
+}
