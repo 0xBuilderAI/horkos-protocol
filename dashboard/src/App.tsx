@@ -669,6 +669,7 @@ export default function App() {
         <div className="side-status">
           <span className={`dot${netStatus?.ok ? "" : " down"}`} />
           {netStatus == null ? "Connecting…" : netStatus.ok ? `${chainName(netStatus.chainId)} · block ${netStatus.block.toString()}` : "RPC unreachable"}
+          <span style={{ display: "block" }}>Verify locally · No wallet needed</span>
         </div>
       </aside>
       <main className="shell content">
@@ -690,8 +691,8 @@ export default function App() {
           <p className="hero-sub">
             Owners set immutable spending rules. Agents act inside them with scoped keys —
             never your master key. Every execution becomes an anchored receipt, and when it
-            matters, a zero-knowledge proof. Verify any of it right here: this page recomputes
-            everything in your browser and never asks for a wallet connection.
+            matters, a zero-knowledge proof. Verify any of it here — everything recomputes
+            in your browser. No wallet connection.
           </p>
           <div className="hero-cta">
             <a className="btn-gold" href="#console">Inspect an agent</a>
@@ -703,6 +704,7 @@ export default function App() {
             <span className="proof-sample-title">Proof of compliance</span>
             <span className="badge ok">Verified</span>
           </div>
+          <div className="proof-row"><span className="k">Receipt</span><span className="mono">receipt #1 · anchored</span></div>
           <div className="proof-row"><span className="k">Intent</span><span className="mono">0x7f3a…c21e</span></div>
           <div className="proof-row"><span className="k">Daily cap</span><span>100 USDC</span></div>
           <div className="proof-row"><span className="k">Amount</span><span>60 USDC</span></div>
@@ -722,8 +724,9 @@ export default function App() {
           </button>
         </div>
         <p className="hint">
-          Create a new agent spending policy, signed only by your own injected wallet. Uses the PolicyRegistry and RPC from Network settings (top bar). Limits are immutable once created —
-          validate carefully before confirming in your wallet.
+          Create an agent spending policy with your wallet. Uses the PolicyRegistry and RPC
+          from Network settings (top bar). Limits are immutable once created — check them
+          carefully before you confirm.
         </p>
         {wizardOpen && (
           <>
@@ -917,13 +920,13 @@ export default function App() {
           </>
         )}
         {!policy && !policyLoading && (
-          <p className="hint">Load a policy above — by ID or by owner/agent address — to see its verdict: allowance left, balance, and expiry at a glance.</p>
+          <p className="hint">Look up an agent to see its verdict — allowance left, balance, and expiry at a glance.</p>
         )}
         {policy && (
           <>
             <div className="verdict-top">
               <div>
-                <div className="remaining-big">{remaining != null ? `${formatEther(remaining)} ETH` : "—"}</div>
+                <div className="remaining-big">{remaining != null ? <>{formatEther(remaining)} <span style={{ fontSize: 18 }}>ETH</span></> : "—"}</div>
                 <div className="remaining-label">
                   remaining today · {pctUsed.toFixed(pctUsed >= 10 ? 0 : 1)}% of the daily cap used
                 </div>
@@ -934,6 +937,10 @@ export default function App() {
             </div>
             <div className={`gauge${pctUsed >= 85 ? " hot" : ""}`}>
               <div style={{ width: `${pctUsed}%` }} />
+            </div>
+            <div className="gauge-labels">
+              <span>0</span>
+              <span>cap {policy.maxSpendPerDay.toString()} wei</span>
             </div>
             <div className="gauge-labels">
               <span>{spentWindow?.toString() ?? "—"} wei spent</span>
@@ -953,7 +960,7 @@ export default function App() {
         <h2>Policy</h2>
         <p className="hint">Live state read from the PolicyRegistry contract.</p>
         {policyError && <p className="error">{policyError}</p>}
-        {!policy && !policyError && <p className="hint">No policy loaded yet — set the registry address and policy ID, then “Load policy”.</p>}
+        {!policy && !policyError && <p className="hint">Enter a registry and policy ID above, then choose Load policy to inspect it here.</p>}
         {policy && (
           <dl className="kv">
             <div><dt>Owner</dt><dd className="mono">{policy.owner}</dd></div>
@@ -985,7 +992,7 @@ export default function App() {
         </p>
         {fleetError && <p className="error">{fleetError}</p>}
         {fleetCap.total === 0 && !fleetLoading && (
-          <p className="hint">No fleet policies found yet — look up an owner/agent above, load a policy, or load a receipts export.</p>
+          <p className="hint">Look up an owner or agent above — or load a policy or receipts export — to build the fleet.</p>
         )}
         {fleetLoading && <p className="hint">Reading fleet policies…</p>}
         <div className="row-actions">
@@ -1043,7 +1050,7 @@ export default function App() {
       <section aria-label="Modules">
         <h2>Modules</h2>
         <p className="hint">Policy modules attached onchain — each can only tighten this policy, never loosen it.</p>
-        {!policy && <p className="hint">Load a policy to see its modules.</p>}
+        {!policy && <p className="hint">Look up an agent to see its attached modules.</p>}
         {policy && modules == null && <p className="hint">Module list is not readable from this registry.</p>}
         {moduleViews && moduleViews.length === 0 && <p className="hint">No modules attached — core registry policy only.</p>}
         {moduleViews && moduleViews.length > 0 && (
@@ -1071,7 +1078,7 @@ export default function App() {
           any invalid receipt caps the score at 49.
         </p>
         {!score ? (
-          <p className="hint">Load a receipts export to compute the score.</p>
+          <p className="hint">Load a receipts export to compute the score here.</p>
         ) : (
           <>
             <div>
@@ -1194,6 +1201,7 @@ export default function App() {
                         <span className={`badge ${entry.status === "anchored" ? "ok" : entry.status === "orphaned" ? "bad" : "warn"}`}>{entry.status}</span>
                         {r.valid ? <span className="badge ok">valid</span> : <span className="badge bad">invalid</span>}
                         {v && (v.ok ? <span className="badge ok">✓ verified</span> : <span className="badge bad">✗ failed</span>)}
+                        <span className="hint" aria-hidden="true">›</span>
                       </div>
                     </div>
                   );
@@ -1307,7 +1315,7 @@ export default function App() {
           Compare a receipt&rsquo;s batch root above against these onchain roots.
         </p>
         {batchError && <p className="error">{batchError}</p>}
-        {!batchError && batches.length === 0 && <p className="hint">No batches loaded.</p>}
+        {!batchError && batches.length === 0 && <p className="hint">Load batches above to see the Merkle roots anchored onchain.</p>}
         {batches.length > 0 && (
           <table>
             <thead>
