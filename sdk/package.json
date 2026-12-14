@@ -12,6 +12,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "demo": "tsx examples/demo.ts",
+    "test:receipts": "tsx test/receipts.ts",
     "build": "tsc"
   },
   "dependencies": {

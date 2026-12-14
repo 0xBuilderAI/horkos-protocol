@@ -144,15 +144,38 @@ RELAYER_PRIVATE_KEY=0x<anvil-account-0-private-key-printed-at-anvil-startup> \
 # -> "valid: true", all 15 checks pass, target balance +0.1 ETH, "E2E OK"
 ```
 
+## Phase 2 — evidence layer + ERC-20 enforcement
+
+Research conclusion (see `docs/STRATEGY.md`): limit enforcement is being commoditized by
+ERC-7710 caveat enforcers and wallet policy engines, so Horkos' moat is **portable proof**:
+anchored compliance receipts + reputation history no single vendor controls.
+
+- **`contracts/src/modules/ERC20SpendModule.sol`** — per-token per-tx/per-day caps decoded
+  from calldata in smallest units (closes the `value == 0` transfer loophole); records spend
+  via the new calldata-aware post-hook (`IPolicyModuleWithCalldata`).
+- **`contracts/src/ComplianceAnchor.sol`** — permissionless anchoring of Merkle roots over
+  receipt batches; anyone can verify inclusion onchain.
+- **`sdk/src/receipts.ts`** — canonical receipt hashing, Merkle trees/proofs matching the
+  anchor, batch anchoring helper, transparent agent compliance scoring v1.
+  Test: `cd sdk && npm run test:receipts`.
+- Tests: `forge test` (17 tests: registry 10, ERC20 module 4, anchor 3).
+
+Phase 3 (next): Noir ZK Proof of Compliance over policy commitments (see STRATEGY.md §4);
+the proprietary prover + scoring service is the intended business, contracts stay open-core MIT.
+
 ## Layout
 
 | Path | What |
 |---|---|
 | `contracts/src/PolicyRegistry.sol` | Core registry, EIP-712 validation, execution |
-| `contracts/src/interfaces/IPolicyModule.sol` | Pluggable veto-only policy modules |
-| `contracts/test/PolicyRegistry.t.sol` | Foundry tests (3 required + threat-model cases) |
+| `contracts/src/interfaces/IPolicyModule.sol` | Pluggable veto-only policy modules (+ Phase-2 calldata hook) |
+| `contracts/src/modules/ERC20SpendModule.sol` | Phase 2: per-token spend caps from calldata |
+| `contracts/src/ComplianceAnchor.sol` | Phase 2: onchain Merkle anchoring of compliance receipts |
+| `contracts/test/*.t.sol` | Foundry tests (registry + ERC20 module + anchor) |
 | `contracts/script/Deploy.s.sol` | Base Sepolia deployment |
 | `sdk/src/agent-sdk.ts` | `createSignedIntent`, `toSmallestUnit`, EIP-712 types |
 | `sdk/src/verifier.ts` | `HorkosVerifier.verify()` → `ProofOfCompliance`, `ProofProvider` seam |
-| `sdk/src/abi.ts` | Minimal PolicyRegistry ABI (keep in sync with Solidity) |
+| `sdk/src/receipts.ts` | Phase 2: receipts, Merkle anchoring, agent scoring |
+| `sdk/src/abi.ts` | Minimal ABIs (keep in sync with Solidity) |
 | `sdk/examples/demo.ts` | End-to-end sign → verify demo |
+| `docs/STRATEGY.md` | Research, moat/IP strategy, Phase 3–4 roadmap |

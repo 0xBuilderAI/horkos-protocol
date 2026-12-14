@@ -210,3 +210,71 @@ export const policyRegistryAbi = [
     ],
   },
 ] as const;
+
+export const complianceAnchorAbi = [
+  {
+    type: "function",
+    name: "submitBatch",
+    stateMutability: "nonpayable",
+    inputs: [
+      { name: "merkleRoot", type: "bytes32" },
+      { name: "receiptCount", type: "uint256" },
+    ],
+    outputs: [{ name: "batchIndex", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "verifyInclusion",
+    stateMutability: "pure",
+    inputs: [
+      { name: "leaf", type: "bytes32" },
+      { name: "proof", type: "bytes32[]" },
+      { name: "root", type: "bytes32" },
+    ],
+    outputs: [{ name: "", type: "bool" }],
+  },
+  {
+    type: "function",
+    name: "batchCount",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "totalReceiptsAnchored",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [{ name: "", type: "uint256" }],
+  },
+  {
+    type: "function",
+    name: "getBatch",
+    stateMutability: "view",
+    inputs: [{ name: "batchIndex", type: "uint256" }],
+    outputs: [
+      {
+        name: "",
+        type: "tuple",
+        components: [
+          { name: "root", type: "bytes32" },
+          { name: "receiptCount", type: "uint256" },
+          { name: "firstReceiptIndex", type: "uint256" },
+          { name: "submitter", type: "address" },
+          { name: "timestamp", type: "uint256" },
+        ],
+      },
+    ],
+  },
+  {
+    type: "event",
+    name: "BatchAnchored",
+    inputs: [
+      { name: "batchIndex", type: "uint256", indexed: true },
+      { name: "root", type: "bytes32", indexed: true },
+      { name: "receiptCount", type: "uint256", indexed: false },
+      { name: "firstReceiptIndex", type: "uint256", indexed: false },
+      { name: "submitter", type: "address", indexed: false },
+    ],
+  },
+] as const;

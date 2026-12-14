@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import {IPolicyModule} from "./interfaces/IPolicyModule.sol";
+import {IPolicyModule, IPolicyModuleWithCalldata} from "./interfaces/IPolicyModule.sol";
 
 /// @title PolicyRegistry — Horkos Protocol, Phase 1.
 /// @author 0xBuilderAI
@@ -408,17 +408,39 @@ contract PolicyRegistry {
             revert TargetCallFailed(ret);
         }
 
-        // Post-hooks: notify-only, failure-isolated (try/catch). A broken
-        // logger module must not be able to DoS completed executions nor
-        // trick anyone into thinking the transfer did not happen.
-        IPolicyModule[] storage mods = _modules[intent.policyId];
-        for (uint256 i = 0; i < mods.length; ++i) {
-            try mods[i].onIntentExecuted(
-                intent.policyId, intent.targetContract, intent.functionSelector, intent.value, intent.nonce
-            ) {} catch {}
-        }
+        _notifyModules(intent);
 
         return ret;
+    }
+
+    /// @dev Extracted from verifyAndExecuteIntent to keep its stack shallow.
+    ///      Post-hooks are failure-isolated (try/catch) so a broken logger can
+    ///      never unwind a completed transfer. Phase-2 modules that account
+    ///      from calldata (e.g. ERC20SpendModule) are tried via the V2 hook
+    ///      first; modules without it — the call reverts for lack of the
+    ///      function — or returning handled == false fall back to the V1 hook.
+    function _notifyModules(Intent memory intent) internal {
+        IPolicyModule[] storage mods = _modules[intent.policyId];
+        for (uint256 i = 0; i < mods.length; ++i) {
+            try IPolicyModuleWithCalldata(address(mods[i])).onIntentExecutedWithCalldata(
+                intent.policyId,
+                intent.targetContract,
+                intent.functionSelector,
+                intent.value,
+                intent.nonce,
+                intent.calldataPayload
+            ) returns (bool handled) {
+                if (!handled) {
+                    try mods[i].onIntentExecuted(
+                        intent.policyId, intent.targetContract, intent.functionSelector, intent.value, intent.nonce
+                    ) {} catch {}
+                }
+            } catch {
+                try mods[i].onIntentExecuted(
+                    intent.policyId, intent.targetContract, intent.functionSelector, intent.value, intent.nonce
+                ) {} catch {}
+            }
+        }
     }
 
     /// @dev Every rule, in cheap-to-expensive order. Used by BOTH the view

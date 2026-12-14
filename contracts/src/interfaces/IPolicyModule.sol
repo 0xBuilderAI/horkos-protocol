@@ -31,3 +31,26 @@ interface IPolicyModule {
         uint256 nonce
     ) external;
 }
+
+/// @title IPolicyModuleWithCalldata — Phase 2 post-hook that also sees calldata.
+/// @notice The v1 post-hook cannot price an ERC-20 transfer (the amount lives
+///         in calldata, where `value` is 0). Modules that must ACCOUNT for
+///         executed calldata (spend recording, journaling) implement this
+///         instead. The registry tries V2 first; a module without it (its
+///         call reverts for lack of the function) or returning `handled ==
+///         false` falls back to the v1 hook. Contract: a V2 post-hook that
+///         records state must be infallible for inputs its pre-hook admitted
+///         (see ERC20SpendModule) — a reverting V2 falls back to v1, so a
+///         stateful module must never rely on v1 to record the same event.
+interface IPolicyModuleWithCalldata {
+    /// @return handled true if this module fully handled the notification
+    ///         (the registry will NOT also call the v1 hook).
+    function onIntentExecutedWithCalldata(
+        uint256 policyId,
+        address target,
+        bytes4 selector,
+        uint256 value,
+        uint256 nonce,
+        bytes calldata data
+    ) external returns (bool handled);
+}
